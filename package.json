@@ -1,0 +1,9 @@
+{
+  "name": "alder-vale",
+  "version": "1.0.0",
+  "description": "Alder Vale — a top-down countryside farming simulator. All artwork and audio generated at load by the in-repo pixel-art pipeline.",
+  "type": "module",
+  "scripts": {
+    "start": "npx --yes http-server -p 8080 -c-1 ."
+  }
+}
