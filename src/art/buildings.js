@@ -54,18 +54,22 @@ function drawRoof(p, x0, y0, w, h, kit, seed, opts = {}) {
       p.put(px, py, col);
     }
   }
-  // ridge
+  // ridge with enhanced detail
   if (vertRidge) {
     const rx = x0 + Math.floor(w / 2);
     for (let y = 0; y < h; y++) {
       p.put(rx, y0 + y, K.dark);
-      p.put(rx - 1, y0 + y, mix(K.light, [255, 255, 255], 0.18));
+      p.put(rx - 1, y0 + y, mix(K.light, [255, 255, 255], 0.20));
+      // Subtle ridge cap highlight every few pixels
+      if (y % 3 === 0) p.put(rx - 1, y0 + y, mix(K.light, [255, 255, 255], 0.28), 180);
     }
   } else {
     const ry = y0 + Math.floor(h / 2);
     for (let x = 0; x < w; x++) {
       p.put(x0 + x, ry, K.dark);
-      p.put(x0 + x, ry - 1, mix(K.light, [255, 255, 255], 0.18));
+      p.put(x0 + x, ry - 1, mix(K.light, [255, 255, 255], 0.20));
+      // Subtle ridge cap highlight every few pixels
+      if (x % 3 === 0) p.put(x0 + x, ry - 1, mix(K.light, [255, 255, 255], 0.28), 180);
     }
   }
 }
@@ -74,9 +78,13 @@ function drawChimney(p, x, y, seed) {
   p.fillRect(x, y, 5, 5, PAL.chimney);
   p.fillRect(x + 1, y + 1, 3, 3, shade(PAL.chimney, 0.75));
   p.fillRect(x + 2, y + 2, 1, 1, [40, 38, 34]);
-  p.put(x, y, mix(PAL.chimney, [255, 255, 255], 0.25));
+  p.put(x, y, mix(PAL.chimney, [255, 255, 255], 0.28));
+  p.put(x + 1, y, mix(PAL.chimney, [255, 255, 255], 0.16));
+  // Brick texture hints
+  if (hash2(x, y + 2, seed) < 0.5) p.put(x + 2, y + 2, shade(PAL.chimney, 0.92), 160);
+  if (hash2(x, y + 3, seed + 1) < 0.5) p.put(x + 1, y + 3, shade(PAL.chimney, 0.92), 160);
   for (let i = 0; i < 5; i++) { // rim
-    if (hash2(x + i, y, seed) < 0.5) p.put(x + i, y, shade(PAL.chimney, 1.12));
+    if (hash2(x + i, y, seed) < 0.5) p.put(x + i, y, shade(PAL.chimney, 1.14));
   }
 }
 

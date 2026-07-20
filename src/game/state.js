@@ -59,6 +59,7 @@ export class GameState {
 
   // ------------------------------------------------------------- inventory
   addItem(id, n = 1) {
+    if (!id || n <= 0) return false;  // Safety check
     // discovery hooks
     if (id === 'wood' && !this.flags.gotWood) { this.flags.gotWood = true; this.toast('You can craft planks now (C).'); }
     if (id === 'fiber' && !this.flags.gotFiber) { this.flags.gotFiber = true; this.toast('Plant fiber... you could twist rope from this.'); }
@@ -81,21 +82,25 @@ export class GameState {
     return false;
   }
   canFit(id, n = 1) {
+    if (!id || n <= 0) return false;  // Safety check
     const def = ITEMS[id];
     let cap = 0;
     for (const s of this.inventory) {
       if (!s) cap += def?.stack || 1;
-      else if (s.id === id && def?.stack) cap += def.stack - (s.n || 1);
+      else if (s.id === id && def?.stack) cap += Math.max(0, def.stack - (s.n || 1));
       if (cap >= n) return true;
     }
     return false;
   }
   removeSel(n = 1) {
+    if (n <= 0) return;  // Safety check
     const s = this.inventory[this.hotbarSel];
     if (!s) return;
     if (s.n !== undefined) {
       s.n -= n;
       if (s.n <= 0) this.inventory[this.hotbarSel] = null;
+    } else {
+      this.inventory[this.hotbarSel] = null;
     }
   }
   countItem(id) {

@@ -174,12 +174,41 @@ export class Player {
   // small stone chips fly on pickaxe impact (handled by main particle list)
   spawnDebris(x, y) {
     if (!this.particles) return;
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       const a = Math.random() * Math.PI * 2;
       this.particles.push({
-        x, y: y - 3, vx: Math.cos(a) * (20 + Math.random() * 30), vy: -30 - Math.random() * 40,
+        x: x + (Math.random() - 0.5) * 4, y: y - 3 + (Math.random() - 0.5) * 2,
+        vx: Math.cos(a) * (20 + Math.random() * 35), vy: -35 - Math.random() * 45,
+        g: 180, t: 0, life: 0.45 + Math.random() * 0.3,
+        col: Math.random() < 0.5 ? '#9d9a93' : '#7f7c76', size: Math.random() < 0.35 ? 2 : 1,
+      });
+    }
+  }
+
+  // wood chips from chopping
+  spawnWoodChips(x, y) {
+    if (!this.particles) return;
+    for (let i = 0; i < 4; i++) {
+      const a = Math.random() * Math.PI * 2;
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 4, y: y - 2,
+        vx: Math.cos(a) * (18 + Math.random() * 28), vy: -25 - Math.random() * 35,
         g: 160, t: 0, life: 0.4 + Math.random() * 0.25,
-        col: Math.random() < 0.5 ? '#8d8a83' : '#6f6c66', size: Math.random() < 0.4 ? 2 : 1,
+        col: Math.random() < 0.5 ? '#b4955e' : '#9a7e4e', size: 1,
+      });
+    }
+  }
+
+  // soil puffs from hoeing
+  spawnSoilPuff(x, y) {
+    if (!this.particles) return;
+    for (let i = 0; i < 3; i++) {
+      const a = Math.random() * Math.PI * 2;
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 6, y: y,
+        vx: Math.cos(a) * (10 + Math.random() * 15), vy: -15 - Math.random() * 20,
+        g: 120, t: 0, life: 0.3 + Math.random() * 0.2,
+        col: Math.random() < 0.5 ? '#6d5d47' : '#5a4d3a', size: 1,
       });
     }
   }
@@ -195,9 +224,21 @@ export class Player {
     switch (tool) {
       case 'hoe': {
         const c = s.crops.get(idx);
-        if (c && c.stage < 4) { s.crops.delete(idx); s.setGround(idx, GROUND.TILLED); this.audio.play('hoe'); spend(); return; }
-        if (s.canTillAt(tx, ty)) { s.till(tx, ty); spend(); }
-        else if (s.placedPath.has(idx)) { s.placedPath.delete(idx); s.setGround(idx, GROUND.GRASS); this.audio.play('hoe'); spend(); }
+        if (c && c.stage < 4) {
+          s.crops.delete(idx); s.setGround(idx, GROUND.TILLED);
+          this.audio.play('hoe'); spend();
+          this.spawnSoilPuff(fx, fy);
+          return;
+        }
+        if (s.canTillAt(tx, ty)) {
+          s.till(tx, ty); spend();
+          this.spawnSoilPuff(fx, fy);
+        }
+        else if (s.placedPath.has(idx)) {
+          s.placedPath.delete(idx); s.setGround(idx, GROUND.GRASS);
+          this.audio.play('hoe'); spend();
+          this.spawnSoilPuff(fx, fy);
+        }
         else this.audio.play('error');
         return;
       }
@@ -227,6 +268,7 @@ export class Player {
           this.audio.play('chop');
           tree.shakeT = 0.25;
           spend();
+          this.spawnWoodChips(tree.x, tree.y - tree.spec.h * 0.3);
           if (tree.hp <= 0) {
             tree.removed = true;
             s.removedTrees.add(tree.id);
@@ -239,6 +281,8 @@ export class Player {
             const st = this.world.addPropFn('stump', tree.x, tree.y);
             this.world.grid.insert(st, tree.x - 7, tree.y - 7, tree.x + 7, tree.y + 7);
             s.chunksDirtyAt(tree.x, tree.y);
+            // extra wood chips on fall
+            for (let i = 0; i < 3; i++) this.spawnWoodChips(tree.x + (Math.random() - 0.5) * 12, tree.y);
           }
         } else this.audio.play('error');
         return;

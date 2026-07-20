@@ -37,8 +37,16 @@ function bakeCoin() {
   const p = new Pix(9, 9);
   p.disc(4, 4, 3.6, PAL.uiGoldDark);
   p.disc(4, 4, 2.9, PAL.uiGold);
-  p.put(3, 3, [240, 218, 150]);
-  p.put(4, 4, PAL.uiGoldDark);
+  p.put(3, 3, [246, 228, 160]);
+  p.put(2, 2, [232, 210, 140], 180);
+  p.put(5, 5, PAL.uiGoldDark);
+  p.put(4, 4, [196, 152, 76]);
+  // Etched circle detail
+  for (let a = 0; a < 8; a++) {
+    const x = Math.round(4 + Math.cos(a * Math.PI / 4) * 2.2);
+    const y = Math.round(4 + Math.sin(a * Math.PI / 4) * 2.2);
+    p.put(x, y, PAL.uiGoldDark, 120);
+  }
   p.outline([120, 90, 40], 0.9, 2);
   return p.toCanvas();
 }
@@ -47,7 +55,11 @@ function bakeEnergyLeaf() {
   const p = new Pix(9, 9);
   p.disc(4, 5, 3, PAL.oak[3]);
   p.disc(5, 4, 2, PAL.oak[4]);
+  // Leaf highlights
+  p.put(5, 3, [Math.min(255, PAL.oak[4][0] + 25), Math.min(255, PAL.oak[4][1] + 25), Math.min(255, PAL.oak[4][2] + 15)]);
+  p.put(3, 5, [Math.max(0, PAL.oak[3][0] - 15), Math.max(0, PAL.oak[3][1] - 15), Math.max(0, PAL.oak[3][2] - 10)]);
   p.line(4, 8, 5, 2, PAL.oak[1]);
+  p.put(5, 5, PAL.oak[2], 200);
   p.outline(PAL.foliageOutline, 0.9, 3);
   return p.toCanvas();
 }
@@ -145,8 +157,15 @@ export class UI {
 
   button(ctx, mouse, x, y, w, h, label, size = 13) {
     const over = mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h;
-    ctx.fillStyle = over ? C([124, 94, 64]) : C(PAL.uiWood);
-    ctx.fillRect(x, y, w, h);
+    const pressed = over && mouse.clicked;
+    const offset = pressed ? 1 : 0;
+    ctx.fillStyle = over ? C([130, 100, 70]) : C(PAL.uiWood);
+    ctx.fillRect(x, y + offset, w, h);
+    // Button highlight
+    if (over) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fillRect(x + 2, y + offset + 2, w - 4, Math.max(1, h * 0.3));
+    }
     ctx.strokeStyle = C(PAL.uiWoodDark);
     ctx.lineWidth = 2;
     ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
