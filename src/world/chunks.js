@@ -367,23 +367,37 @@ export class ChunkManager {
     // ---------------- baked decals (blue-noise per tile) ---------------------
     if (g === GROUND.GRASS) {
       const dh = hash2(wtx, wty, 900);
-      const budget = zone === ZONE.FOREST ? 0.55 : zone === ZONE.MEADOW ? 0.34 : zone === ZONE.PASTURE ? 0.18 : 0.26;
+      const budget = zone === ZONE.FOREST ? 0.62 : zone === ZONE.MEADOW ? 0.38 : zone === ZONE.PASTURE ? 0.20 : 0.28;
       if (dh < budget) {
         const kind = hash2(wtx, wty, 901);
         const px0 = tx * TILE + 2 + Math.floor(hash2(wtx, wty, 902) * 11);
         const py0 = ty * TILE + 2 + Math.floor(hash2(wtx, wty, 903) * 11);
-        if (kind < 0.5) drawTuft(d, px0, py0, wtx, wty);
-        else if (kind < 0.62 && zone !== ZONE.FOREST) drawFlower(d, px0, py0, wtx, wty);
-        else if (kind < 0.78) drawClover(d, px0, py0);
-        else if (kind < 0.86) drawPebble(d, px0, py0);
+        if (kind < 0.52) drawTuft(d, px0, py0, wtx, wty);
+        else if (kind < 0.66 && zone !== ZONE.FOREST) drawFlower(d, px0, py0, wtx, wty);
+        else if (kind < 0.80) drawClover(d, px0, py0);
+        else if (kind < 0.88) drawPebble(d, px0, py0);
         else drawTuft(d, px0, py0, wtx, wty + 7);
+      }
+      // Additional detail pass for forest areas
+      if (zone === ZONE.FOREST && hash2(wtx, wty, 904) < 0.28) {
+        const px1 = tx * TILE + 4 + Math.floor(hash2(wtx, wty, 908) * 8);
+        const py1 = ty * TILE + 4 + Math.floor(hash2(wtx, wty, 909) * 8);
+        const kind2 = hash2(wtx, wty, 913);
+        if (kind2 < 0.6) drawTuft(d, px1, py1, wtx + 3, wty + 3);
+        else drawClover(d, px1, py1);
       }
       // forest floor litter
       const fv = w.floorF[ci];
-      if (fv > 0.4 && hash2(wtx, wty, 905) < 0.5) {
+      if (fv > 0.4 && hash2(wtx, wty, 905) < 0.55) {
         const px0 = tx * TILE + 2 + Math.floor(hash2(wtx, wty, 906) * 12);
         const py0 = ty * TILE + 2 + Math.floor(hash2(wtx, wty, 907) * 12);
         drawLeafLitter(d, px0, py0, wtx, wty);
+      }
+      // Extra litter in deep forest
+      if (fv > 0.7 && hash2(wtx, wty, 914) < 0.32) {
+        const px2 = tx * TILE + 6 + Math.floor(hash2(wtx, wty, 923) * 8);
+        const py2 = ty * TILE + 6 + Math.floor(hash2(wtx, wty, 924) * 8);
+        drawLeafLitter(d, px2, py2, wtx + 5, wty + 5);
       }
     }
   }
@@ -456,11 +470,18 @@ function drawTuft(d, x, y, sx, sy) {
 function drawFlower(d, x, y, sx, sy) {
   const cs = [PAL.flowerWhite, PAL.flowerYellow, PAL.flowerRed, PAL.flowerViolet];
   const col = cs[Math.floor(hash2(sx, sy, 915) * cs.length)];
-  setPx(d, x, y + 1, PAL.tuftDark, 0.9);
+  setPx(d, x, y + 1, PAL.tuftDark, 0.92);
   setPx(d, x, y, col, 1);
-  setPx(d, x - 1, y, col, 0.5); setPx(d, x + 1, y, col, 0.5);
-  setPx(d, x, y - 1, col, 0.5);
-  if (hash2(sx, sy, 916) < 0.4) { setPx(d, x + 3, y + 2, col, 0.9); setPx(d, x + 3, y + 3, PAL.tuftDark, 0.8); }
+  setPx(d, x - 1, y, col, 0.6); setPx(d, x + 1, y, col, 0.6);
+  setPx(d, x, y - 1, col, 0.6);
+  // Brighter highlight
+  const highlight = [Math.min(255, col[0] + 30), Math.min(255, col[1] + 30), Math.min(255, col[2] + 30)];
+  setPx(d, x, y, highlight, 0.3);
+  if (hash2(sx, sy, 916) < 0.45) {
+    setPx(d, x + 3, y + 2, col, 0.92);
+    setPx(d, x + 3, y + 3, PAL.tuftDark, 0.85);
+    setPx(d, x + 3, y + 2, highlight, 0.25);
+  }
 }
 
 function drawClover(d, x, y) {

@@ -29,6 +29,19 @@ function smallShadow(w, h, rx, ry) {
   return c;
 }
 
+// Soft shadow with blur for larger shadows
+function softShadow(w, h, rx, ry, blur = 2) {
+  const c = makeCanvas(w + blur * 2, h + blur * 2);
+  const ctx = c.getContext('2d');
+  ctx.shadowColor = `rgba(${PAL.shadow[0]},${PAL.shadow[1]},${PAL.shadow[2]},${(SHADOW_ALPHA + 20) / 255})`;
+  ctx.shadowBlur = blur;
+  ctx.fillStyle = `rgba(${PAL.shadow[0]},${PAL.shadow[1]},${PAL.shadow[2]},${(SHADOW_ALPHA + 8) / 255})`;
+  ctx.beginPath();
+  ctx.ellipse(w / 2 + blur, h / 2 + blur, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  return c;
+}
+
 // ---------------------------------------------------------------- player
 // Straw-hatted farmer, 14x16 canvas, authored facing north.
 // swing: -1..1 walk phase; pose: 'idle' | 'walk' | 'tool'; toolFrame 0..2
@@ -46,6 +59,9 @@ function drawFarmerN(swing, pose, toolFrame, toolId) {
   // shoulders / body behind the hat (south side)
   p.ellipse(cx, cy + 4.4, 4.2, 2.6, PAL.shirt);
   p.ellipse(cx, cy + 4.9, 3.4, 1.8, PAL.shirtDark);
+  // subtle shirt detail
+  p.put(cx + 2, cy + 4, mix(PAL.shirt, [255, 255, 255], 0.15));
+  p.put(cx - 2, cy + 4, shade(PAL.shirt, 0.9));
 
   // arms/hands
   if (pose === 'tool') {
@@ -53,11 +69,17 @@ function drawFarmerN(swing, pose, toolFrame, toolId) {
     const ext = toolFrame === 1 ? -8 : toolFrame === 0 ? -5 : -6;
     p.disc(cx - 3, cy + ext + 4, 1.4, PAL.skin);
     p.disc(cx + 3, cy + ext + 4, 1.4, PAL.skin);
+    // hand highlights
+    p.put(cx - 3, cy + ext + 3, mix(PAL.skin, [255, 255, 255], 0.2));
+    p.put(cx + 3, cy + ext + 3, mix(PAL.skin, [255, 255, 255], 0.2));
     drawToolN(p, cx, cy + ext, toolId, toolFrame);
   } else {
     const a = pose === 'walk' ? Math.round(swing * 2) : 0;
     p.disc(cx - 4.6, cy + 3 - a, 1.3, PAL.skin);
     p.disc(cx + 4.6, cy + 3 + a, 1.3, PAL.skin);
+    // hand highlights
+    p.put(cx - 5, cy + 2 - a, mix(PAL.skin, [255, 255, 255], 0.18));
+    p.put(cx + 5, cy + 2 + a, mix(PAL.skin, [255, 255, 255], 0.18));
   }
 
   // straw hat: brim + crown, subtle top-right highlight
@@ -67,15 +89,23 @@ function drawFarmerN(swing, pose, toolFrame, toolId) {
     for (let x = -6; x <= 6; x++) {
       const d2 = x * x + y * y;
       if (d2 <= 5.4 * 5.4 && d2 > 3.4 * 3.4) {
-        if ((x - y) > 3) p.put(cx + x, cy + y, mix(PAL.hat, [255, 255, 255], 0.16));
+        if ((x - y) > 3) p.put(cx + x, cy + y, mix(PAL.hat, [255, 255, 255], 0.18));
         if ((y - x) > 4) p.put(cx + x, cy + y, PAL.hatDark);
       }
     }
   p.disc(cx, cy, 3.1, PAL.hatDark);
   p.disc(cx, cy, 2.3, PAL.hat);
-  p.put(cx + 1, cy - 1, mix(PAL.hat, [255, 255, 255], 0.25));
+  p.put(cx + 1, cy - 1, mix(PAL.hat, [255, 255, 255], 0.28));
+  p.put(cx + 2, cy, mix(PAL.hat, [255, 255, 255], 0.14));
+  // woven hat texture hint
+  for (let i = 0; i < 3; i++) {
+    const a = i * Math.PI * 2 / 3;
+    const rx = Math.round(cx + Math.cos(a) * 2.8), ry = Math.round(cy + Math.sin(a) * 2.8);
+    p.put(rx, ry, shade(PAL.hat, 0.92), 140);
+  }
   // hair fringe visible at north edge (facing north)
   p.fillRect(cx - 2, cy - 6, 4, 1, PAL.hair);
+  p.put(cx - 1, cy - 6, mix(PAL.hair, [255, 255, 255], 0.12));
 
   p.outline([46, 38, 26], 0.8, 5 + Math.round(swing * 3) + toolFrame * 7);
   return p.toCanvas();
@@ -86,36 +116,57 @@ function drawToolN(p, cx, cy, toolId, frame) {
   switch (toolId) {
     case 'hoe':
       p.line(cx, cy + 3, cx, cy - 2, PAL.woodMid);
+      p.put(cx, cy + 2, PAL.woodLight);
+      p.put(cx, cy, PAL.woodDark, 180);
       p.fillRect(cx - 2, cy - 4, 4, 2, PAL.slateMid);
       p.fillRect(cx - 2, cy - 4, 4, 1, PAL.slateLight);
+      p.put(cx - 1, cy - 4, mix(PAL.slateLight, [255, 255, 255], 0.2));
+      p.put(cx + 1, cy - 3, PAL.slateDark, 160);
       break;
     case 'can':
       p.fillRect(cx - 2, cy - 3, 5, 4, PAL.slateMid);
       p.fillRect(cx - 2, cy - 3, 5, 1, PAL.slateLight);
+      p.put(cx - 1, cy - 3, mix(PAL.slateLight, [255, 255, 255], 0.24));
       p.put(cx - 3, cy - 1, PAL.slateDark);
+      p.put(cx + 2, cy, shade(PAL.slateMid, 0.85));
       if (frame === 1) { // water droplets
         p.put(cx - 4, cy - 4, PAL.waterShallow); p.put(cx - 5, cy - 2, PAL.waterShallow);
         p.put(cx - 4, cy, PAL.waterRim);
+        p.put(cx - 3, cy + 1, PAL.waterShallow, 200);
       }
       break;
     case 'axe':
       p.line(cx, cy + 3, cx, cy - 3, PAL.woodMid);
+      p.put(cx, cy + 2, PAL.woodLight);
+      p.put(cx, cy - 1, PAL.woodDark, 180);
       p.fillRect(cx - 3, cy - 4, 3, 3, PAL.slateLight);
       p.put(cx - 3, cy - 4, PAL.metalLight);
+      p.put(cx - 2, cy - 4, mix(PAL.metalLight, [255, 255, 255], 0.3));
+      p.put(cx - 1, cy - 3, PAL.slateMid);
+      p.put(cx - 3, cy - 2, shade(PAL.slateLight, 0.82));
       break;
     case 'pick':
       p.line(cx, cy + 3, cx, cy - 3, PAL.woodMid);
+      p.put(cx, cy + 2, PAL.woodLight);
       p.line(cx - 3, cy - 3, cx + 3, cy - 3, PAL.slateMid);
       p.put(cx - 3, cy - 2, PAL.slateMid); p.put(cx + 3, cy - 2, PAL.slateMid);
+      p.put(cx - 2, cy - 3, PAL.slateLight);
+      p.put(cx + 2, cy - 3, PAL.slateLight);
+      p.put(cx, cy - 3, shade(PAL.slateMid, 0.88));
       break;
     case 'seeds':
       p.fillRect(cx - 2, cy - 2, 4, 4, [178, 148, 106]);
       p.fillRect(cx - 2, cy - 2, 4, 1, [200, 172, 128]);
+      p.put(cx - 1, cy - 2, [214, 186, 140]);
+      p.put(cx, cy + 1, [156, 128, 90]);
       if (frame === 1) { p.put(cx - 3, cy - 4, [120, 96, 60]); p.put(cx + 2, cy - 5, [120, 96, 60]); }
       break;
     case 'scythe':
       p.line(cx, cy + 3, cx, cy - 2, PAL.woodMid);
+      p.put(cx, cy + 2, PAL.woodLight);
       p.line(cx, cy - 3, cx - 4, cy - 2, PAL.slateLight);
+      p.put(cx - 1, cy - 3, mix(PAL.slateLight, [255, 255, 255], 0.2));
+      p.put(cx - 3, cy - 2, shade(PAL.slateLight, 0.88));
       break;
   }
 }
@@ -235,11 +286,17 @@ function drawPig(variant, pose, step, detail) {
   p.ellipse(cx, cy + 0.8, 4.1, 5.1, base);
   p.ellipse(cx - 1.3, cy + 2, 2.6, 3.2, dark);
   p.ellipse(cx + 1.1, cy - 0.4, 2.2, 2.6, hi);
+  // subtle body contour detail
+  p.put(cx + 2, cy - 1, mix(hi, [255, 255, 255], 0.14));
+  p.put(cx - 2, cy + 3, shade(dark, 0.92));
   // spotted variant: irregular patches
   if (variant === 1) {
     p.ellipse(cx + 1.8, cy + 2.4, 1.8, 1.5, [116, 88, 76]);
     p.ellipse(cx - 2, cy - 0.8, 1.3, 1.6, [116, 88, 76]);
     p.put(cx + 3, cy, [116, 88, 76]);
+    // spot detail
+    p.put(cx + 1.5, cy + 2, [106, 78, 66]);
+    p.put(cx - 2.5, cy - 1, [106, 78, 66]);
   }
 
   // head: sniffs dip toward ground (north), micro head sway by detail frame
@@ -248,12 +305,18 @@ function drawPig(variant, pose, step, detail) {
   const hx = cx + (pose === 'walk' ? step * 0.5 : (detail % 3 === 2 ? 0.5 : 0));
   p.ellipse(hx, hy, 2.1, 2.3, base);
   p.ellipse(hx, hy - 1.3, 1.2, 1, dark);                 // snout
+  // snout highlight
+  p.put(hx + 0.5, hy - 1.6, mix(base, [255, 255, 255], 0.16));
   p.put(hx - 1, hy - 1.6, mix(dark, [0, 0, 0], 0.25));   // nostrils
   p.put(hx + 1, hy - 1.6, mix(dark, [0, 0, 0], 0.25));
+  // forehead highlight
+  p.put(hx + 1, hy - 0.5, mix(base, [255, 255, 255], 0.12));
   // ears: droopy triangles, flick on some frames
   const earFlick = detail % 4 === 3 ? 1 : 0;
   p.put(hx - 2, hy - 0.5 - earFlick, dark); p.put(hx - 2.6, hy + 0.2 - earFlick, dark);
   p.put(hx + 2, hy - 0.5, dark); p.put(hx + 2.6, hy + 0.2, dark);
+  // ear pink inner hint
+  p.put(hx - 2.2, hy - earFlick, mix(base, [255, 200, 200], 0.2), 180);
   // curly tail: two curl phases
   if (detail % 2 === 0) { p.put(cx - 0.5, cy + 5.4, dark); p.put(cx + 0.5, cy + 5.8, dark); }
   else { p.put(cx + 0.5, cy + 5.4, dark); p.put(cx - 0.3, cy + 6, dark); }
@@ -327,10 +390,16 @@ function drawVillagerN(look, swing, pose) {
   const sw = broad ? 4.6 : 3.9;
   p.ellipse(cx, cy + 4.4, sw, 2.6, shirtCol);
   p.ellipse(cx, cy + 4.9, sw - 0.8, 1.8, shirtDark);
+  // shirt highlights
+  p.put(cx + sw * 0.5, cy + 4, mix(shirtCol, [255, 255, 255], 0.14));
+  p.put(cx - sw * 0.4, cy + 5, shade(shirtDark, 0.92));
   // hands
   const a = pose === 'walk' ? Math.round(swing * 2) : 0;
   p.disc(cx - sw - 0.4, cy + 3 - a, 1.2, PAL.skin);
   p.disc(cx + sw + 0.4, cy + 3 + a, 1.2, PAL.skin);
+  // hand highlights
+  p.put(cx - sw - 0.6, cy + 2 - a, mix(PAL.skin, [255, 255, 255], 0.16));
+  p.put(cx + sw + 0.6, cy + 2 + a, mix(PAL.skin, [255, 255, 255], 0.16));
 
   if (hat === 'cap') {
     p.disc(cx, cy, 4.2, hatCol);
