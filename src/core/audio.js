@@ -74,17 +74,29 @@ export class AudioEngine {
       src.connect(lp); lp.connect(g);
       src.start(); lfo.start();
     });
-    // water: bubbly bandpassed noise
+    // water: soft brook — low rumble + gentle high hush (not harsh radio static)
     this.layers.water = mk((g) => {
-      const src = this.noiseSource();
+      // soft low body (stream undercurrent)
+      const srcLo = this.noiseSource();
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 380; lp.Q.value = 0.5;
+      const loG = this.ctx.createGain();
+      loG.gain.value = 0.55;
+      srcLo.connect(lp); lp.connect(loG); loG.connect(g);
+      srcLo.start();
+      // quiet high trickle
+      const srcHi = this.noiseSource();
       const bp = this.ctx.createBiquadFilter();
-      bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 1.4;
+      bp.type = 'bandpass'; bp.frequency.value = 2400; bp.Q.value = 0.55;
+      const hiG = this.ctx.createGain();
+      hiG.gain.value = 0.22;
+      // slow gentle sway — not a warble
       const lfo = this.ctx.createOscillator();
       const lfoG = this.ctx.createGain();
-      lfo.frequency.value = 0.7; lfoG.gain.value = 260;
+      lfo.type = 'sine'; lfo.frequency.value = 0.18; lfoG.gain.value = 180;
       lfo.connect(lfoG); lfoG.connect(bp.frequency);
-      src.connect(bp); bp.connect(g);
-      src.start(); lfo.start();
+      srcHi.connect(bp); bp.connect(hiG); hiG.connect(g);
+      srcHi.start(); lfo.start();
     });
     // rain: broadband noise, highpassed
     this.layers.rain = mk((g) => {
@@ -116,7 +128,8 @@ export class AudioEngine {
       if (this.layers[layer]) this.layers[layer].gain.setTargetAtTime(v, t, s);
     };
     set('wind', 0.028 + levels.wind * 0.10);
-    set('water', levels.water * 0.14);
+    // keep water quiet — a distant brook, never a roar
+    set('water', levels.water * 0.045, 1.2);
     set('rain', levels.rain * 0.30);
     // engine hum while driving (levels.engine = 0..1 speed fraction)
     const eng = levels.engine || 0;

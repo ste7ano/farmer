@@ -135,38 +135,99 @@ function genLilypad(seed) {
 }
 
 // --- fences & walls -------------------------------------------------------------
-// Wood fence: rails run between posts; separate h and v segments, one tile each.
+// Wood fence: H = post-and-rail panels; V = matching top-down boards with joint posts.
+function drawFenceRailsH(p, x0, x1, yTop) {
+  for (let x = x0; x <= x1; x++) {
+    p.put(x, yTop, PAL.woodLight);
+    p.put(x, yTop + 1, PAL.woodMid);
+    p.put(x, yTop + 3, PAL.woodMid);
+    p.put(x, yTop + 4, PAL.woodDark);
+  }
+}
+function drawFencePostAt(p, cx, cy) {
+  p.fillRect(cx, cy, 5, 6, PAL.woodMid);
+  p.fillRect(cx, cy, 2, 6, PAL.woodLight);
+  p.put(cx + 1, cy, mix(PAL.woodLight, [255, 255, 255], 0.2));
+  p.fillRect(cx + 4, cy + 1, 1, 5, PAL.woodDark);
+}
+
 function genFenceH(seed) {
   const p = new Pix(16, 8);
-  for (let x = 0; x < 16; x++) {
-    p.put(x, 2, PAL.woodLight);
-    p.put(x, 3, PAL.woodMid);
-    if (hash2(x, 0, seed) < 0.2) p.put(x, 3, PAL.woodDark, 180);
-    p.put(x, 5, PAL.woodMid);
-    p.put(x, 6, PAL.woodDark);
-  }
-  p.outline(PAL.woodOutline, 0.7, seed);
+  drawFenceRailsH(p, 0, 15, 2);
   return { canvas: p.toCanvas(), w: 16, h: 8, kind: 'fence' };
 }
+
+// Vertical run: same visual weight as H — chunky dual boards (posts drawn at joints).
 function genFenceV(seed) {
-  const p = new Pix(6, 16);
+  const p = new Pix(14, 16);
   for (let y = 0; y < 16; y++) {
-    p.put(2, y, PAL.woodLight);
-    p.put(3, y, PAL.woodMid);
-    if (hash2(0, y, seed) < 0.2) p.put(3, y, PAL.woodDark, 180);
+    // left board (~3px)
+    p.put(3, y, PAL.woodLight);
+    p.put(4, y, PAL.woodMid);
+    p.put(5, y, PAL.woodMid);
+    if (hash2(3, y, seed) < 0.14) p.put(4, y, PAL.woodDark);
+    // right board (~3px)
+    p.put(8, y, PAL.woodMid);
+    p.put(9, y, PAL.woodDark);
+    p.put(10, y, PAL.woodDark);
+    if (hash2(9, y, seed) < 0.12) p.put(8, y, PAL.woodLight);
+    // soft outer shade so it doesn't read as a hairline
+    p.put(2, y, PAL.woodOutline, 110);
+    p.put(11, y, PAL.woodOutline, 130);
   }
-  p.outline(PAL.woodOutline, 0.7, seed);
-  return { canvas: p.toCanvas(), w: 6, h: 16, kind: 'fence' };
+  // slight mid “plank seam” every few pixels
+  for (let y = 2; y < 16; y += 5) {
+    p.put(5, y, PAL.woodDark, 180);
+    p.put(8, y, PAL.woodLight, 160);
+  }
+  return { canvas: p.toCanvas(), w: 14, h: 16, kind: 'fence' };
 }
+
 function genFencePost(seed) {
-  const p = new Pix(6, 7);
-  p.fillRect(1, 1, 4, 5, PAL.woodMid);
-  p.fillRect(1, 1, 2, 5, PAL.woodLight);
-  p.put(2, 1, mix(PAL.woodLight, [255, 255, 255], 0.2));
-  p.fillRect(4, 2, 1, 4, PAL.woodDark);
-  p.outline(PAL.woodOutline, 0.85, seed);
-  return { canvas: p.toCanvas(), w: 6, h: 7, kind: 'fence' };
+  const p = new Pix(7, 8);
+  drawFencePostAt(p, 1, 1);
+  p.outline(PAL.woodOutline, 0.8, seed);
+  return { canvas: p.toCanvas(), w: 7, h: 8, kind: 'fence' };
 }
+
+// Clear L-corner (┌ ┐ └ ┘): shared post with both rail arms flush into it.
+function genFenceCorner(seed, corner) {
+  const p = new Pix(16, 16);
+  const hY = 6;
+  // V boards centered like genFenceV (drawn at tileX+1 → boards at local ~4..10)
+  const vLeft = 4;
+  const postX = (corner === 'nw' || corner === 'sw') ? 4 : 7;
+  const postY = (corner === 'nw' || corner === 'ne') ? 4 : 6;
+
+  // horizontal rails
+  if (corner === 'nw' || corner === 'sw') drawFenceRailsH(p, postX + 2, 15, hY);
+  else drawFenceRailsH(p, 0, postX + 2, hY);
+
+  // vertical boards (match genFenceV thickness)
+  const y0 = (corner === 'nw' || corner === 'ne') ? postY + 2 : 0;
+  const y1 = (corner === 'nw' || corner === 'ne') ? 15 : postY + 3;
+  for (let y = y0; y <= y1; y++) {
+    p.put(vLeft, y, PAL.woodLight);
+    p.put(vLeft + 1, y, PAL.woodMid);
+    p.put(vLeft + 2, y, PAL.woodMid);
+    p.put(vLeft + 4, y, PAL.woodMid);
+    p.put(vLeft + 5, y, PAL.woodDark);
+    p.put(vLeft + 6, y, PAL.woodDark);
+  }
+
+  drawFencePostAt(p, postX, postY);
+
+  // soft inner curve at the bend
+  const ix = postX + ((corner === 'nw' || corner === 'sw') ? 5 : -1);
+  const iy = postY + ((corner === 'nw' || corner === 'ne') ? 5 : -1);
+  p.put(ix, iy, PAL.woodMid);
+  p.put(ix + ((corner === 'nw' || corner === 'sw') ? 1 : -1), iy, PAL.woodLight);
+  p.put(ix, iy + ((corner === 'nw' || corner === 'ne') ? 1 : -1), PAL.woodLight);
+
+  p.outline(PAL.woodOutline, 0.5, seed);
+  return { canvas: p.toCanvas(), w: 16, h: 16, kind: 'fenceCorner', corner };
+}
+
 function genGateH(seed) {
   const p = new Pix(16, 8);
   for (let x = 1; x < 15; x++) { p.put(x, 2, PAL.woodLight); p.put(x, 5, PAL.woodMid); }
@@ -211,6 +272,29 @@ function genWallV(seed) {
   }
   p.outline(PAL.stoneOutline, 0.8, seed);
   return { canvas: p.toCanvas(), w: 9, h: 16, kind: 'wall' };
+}
+function genWallCorner(seed, corner) {
+  const rng = new Rng(seed);
+  const p = new Pix(16, 16);
+  const putStone = (x, y, w, h) => {
+    for (let yy = 0; yy < h; yy++)
+      for (let xx = 0; xx < w; xx++) {
+        if (x + xx < 0 || y + yy < 0 || x + xx >= 16 || y + yy >= 16) continue;
+        const lum = 0.5 + (xx / Math.max(1, w)) * 0.2 - (yy / Math.max(1, h)) * 0.3 + (hash2(x + xx, y + yy, seed) - 0.5) * 0.2;
+        p.put(x + xx, y + yy, lum > 0.55 ? PAL.stoneLight : lum > 0.3 ? PAL.stoneMid : PAL.stoneDark);
+      }
+  };
+  // chunky corner block
+  const bx = (corner === 'nw' || corner === 'sw') ? 1 : 8;
+  const by = (corner === 'nw' || corner === 'ne') ? 3 : 7;
+  putStone(bx, by, 7, 6);
+  // arms
+  if (corner === 'nw' || corner === 'sw') putStone(bx + 6, by + 1, 16 - (bx + 6), 5);
+  else putStone(0, by + 1, bx, 5);
+  if (corner === 'nw' || corner === 'ne') putStone(bx + 1, by + 5, 5, 16 - (by + 5));
+  else putStone(bx + 1, 0, 5, by);
+  p.outline(PAL.stoneOutline, 0.8, seed + rng.int(1, 9));
+  return { canvas: p.toCanvas(), w: 16, h: 16, kind: 'wallCorner', corner };
 }
 
 // --- farmyard objects ------------------------------------------------------------
@@ -389,7 +473,7 @@ function genWorkbench(seed) {
   p.put(14, 6, PAL.slateLight); p.put(15, 10, PAL.slateLight);
   p.fillRect(7, 9, 3, 2, PAL.slateMid); p.line(9, 10, 12, 11, PAL.woodDark);
   p.outline(PAL.woodOutline, 0.88, seed);
-  return { canvas: p.toCanvas(), shadow: ellipseShadow(22, 18, 10, 5), w: 22, h: 18, collW: 20, collH: 12, kind: 'workbench', interact: 'craft' };
+  return { canvas: p.toCanvas(), shadow: ellipseShadow(22, 18, 10, 5), w: 22, h: 18, collW: 14, collH: 8, kind: 'workbench', interact: 'craft' };
 }
 
 // Furnace: handcrafted stone kiln, off + lit states.
@@ -424,7 +508,7 @@ function genFurnace(seed, lit) {
   p.fillRect(5, 20, 10, 2, PAL.stoneDark);
   for (let x = 5; x < 15; x += 2) p.put(x, 20, PAL.stoneMid);
   p.outline(PAL.stoneOutline, 0.88, seed);
-  return { canvas: p.toCanvas(), shadow: ellipseShadow(20, 22, 9, 5.4), w: 20, h: 22, collW: 16, collH: 14, kind: 'furnace', interact: 'furnace' };
+  return { canvas: p.toCanvas(), shadow: ellipseShadow(20, 22, 9, 5.4), w: 20, h: 22, collW: 12, collH: 10, kind: 'furnace', interact: 'furnace' };
 }
 
 // Wild grass clump: scythe it for plant fiber.
@@ -532,8 +616,8 @@ export function generatePropLibrary() {
     rockS: [], rockM: [], rockL: [], rockWarm: [],
     stump: [], log: [], mushroom: [],
     reeds: [], lilypad: [],
-    fenceH: [], fenceV: [], fencePost: [], gateH: [],
-    wallH: [], wallV: [],
+    fenceH: [], fenceV: [], fencePost: [], fenceCorner: { nw: [], ne: [], sw: [], se: [] }, gateH: [],
+    wallH: [], wallV: [], wallCorner: { nw: [], ne: [], sw: [], se: [] },
     trough: [], well: [], barrel: [], crate: [], woodpile: [], flowerbed: [], beebox: [],
     depositL: [], depositM: [], depositS: [],
     workbench: [], furnaceOff: [], furnaceLit: [], wildgrass: [],
@@ -552,9 +636,13 @@ export function generatePropLibrary() {
   for (let i = 0; i < 3; i++) lib.fenceH.push(genFenceH(s += 31));
   for (let i = 0; i < 3; i++) lib.fenceV.push(genFenceV(s += 31));
   for (let i = 0; i < 2; i++) lib.fencePost.push(genFencePost(s += 31));
+  for (const c of ['nw', 'ne', 'sw', 'se'])
+    for (let i = 0; i < 2; i++) lib.fenceCorner[c].push(genFenceCorner(s += 31, c));
   lib.gateH.push(genGateH(s += 31));
   for (let i = 0; i < 4; i++) lib.wallH.push(genWallH(s += 31));
   for (let i = 0; i < 4; i++) lib.wallV.push(genWallV(s += 31));
+  for (const c of ['nw', 'ne', 'sw', 'se'])
+    for (let i = 0; i < 2; i++) lib.wallCorner[c].push(genWallCorner(s += 31, c));
   lib.trough.push(genTrough(s += 31));
   lib.well.push(genWell(s += 31));
   for (let i = 0; i < 2; i++) lib.barrel.push(genBarrel(s += 31));

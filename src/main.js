@@ -128,6 +128,7 @@ function continueGame() {
   }
   weather.rollDay(state.day);
   cam.follow(player.x, player.y, 1, true);
+  player.ejectFromStations();
   return true;
 }
 
@@ -180,6 +181,7 @@ function update(dt) {
   if (ui.mode === 'play' && input.hit('KeyC') && !vehicles.driving) {
     ui.mode = 'craft';
     ui.craftCat = 'ALL';
+    ui.craftScroll = 0;
     audio.play('open');
   } else if (ui.mode === 'craft' && input.hit('KeyC')) ui.mode = 'play';
   if ((ui.mode === 'shop' || ui.mode === 'dealer' || ui.mode === 'furnace') && input.hit('KeyF')) ui.mode = 'play';
@@ -196,6 +198,7 @@ function update(dt) {
   for (let i = 0; i < 10; i++) if (input.hit('Digit' + ((i + 1) % 10))) { state.hotbarSel = i; audio.play('click'); }
   if (input.mouse.wheel !== 0) {
     if (input.down('ControlLeft') || input.down('ControlRight')) cam.zoom(input.mouse.wheel);
+    else if (ui.mode === 'craft') ui.craftScroll = (ui.craftScroll || 0) + input.mouse.wheel;
     else { state.hotbarSel = (state.hotbarSel + input.mouse.wheel + 10) % 10; audio.play('click'); }
   }
   if (input.hit('BracketLeft')) cam.zoom(1);
@@ -264,8 +267,13 @@ function update(dt) {
   // audio ambience by context
   const ptx = player.tileX, pty = player.tileY;
   const zone = world.zone[pty * MAP_W + ptx];
-  const nearWater = fieldAt(world.waterF, player.x, player.y) > -1.4;
-  const amb = weather.ambience(nearWater, zone === ZONE.FOREST, state.hour);
+  // smooth water proximity from the scalar field (0 far away → 1 at the shore/in water)
+  const wv = fieldAt(world.waterF, player.x, player.y);
+  const waterProx = wv > 0.2 ? 1
+    : wv > -0.6 ? 0.55 + wv * 0.4
+    : wv > -1.8 ? Math.max(0, (wv + 1.8) / 1.2) * 0.35
+    : 0;
+  const amb = weather.ambience(waterProx, zone === ZONE.FOREST, state.hour);
   amb.engine = vehicles.driving ? Math.abs(vehicles.driving.vel) / VEHICLES[vehicles.driving.model].maxSpeed : 0;
   audio.updateAmbience(amb, dt);
 
@@ -330,7 +338,7 @@ function interact() {
   const { tx: ftx, ty: fty } = player.facingTile();
   const stHere = crafting.stationAt(ftx, fty) || crafting.stationAt(player.tileX, player.tileY);
   if (stHere) {
-    if (stHere.kind === 'workbench') { ui.mode = 'craft'; ui.craftCat = 'ALL'; audio.play('open'); }
+    if (stHere.kind === 'workbench') { ui.mode = 'craft'; ui.craftCat = 'ALL'; ui.craftScroll = 0; audio.play('open'); }
     else { ui.mode = 'furnace'; ui.furnaceRef = stHere.prop.furnace; audio.play('open'); }
     return;
   }
@@ -432,6 +440,7 @@ function render(time) {
     }
   if (!vehicles.driving) ents.push(player);
   ents.sort((a, b) => (a.y + (a.type === 'building' ? a.spec.h : 0)) - (b.y + (b.type === 'building' ? b.spec.h : 0)));
+  rebuildFenceIndex();
   for (const o of ents) {
     if (o === player) renderPlayer(time);
     else if (o.entKind === 'car') renderCar(o);
@@ -569,15 +578,82 @@ function renderCrops(view) {
     }
 }
 
+let fenceIndex = null; // rebuilt each render: tileIdx -> { h, v, style }
+
+function rebuildFenceIndex() {
+  fenceIndex = new Map();
+  for (const f of world.fences) {
+    if (f.removed) continue;
+    const k = f.ty * MAP_W + f.tx;
+    let e = fenceIndex.get(k);
+    if (!e) { e = { h: false, v: false, style: f.style || 'wood' }; fenceIndex.set(k, e); }
+    if (f.orient === 'h') e.h = true; else e.v = true;
+    e.style = f.style || e.style;
+  }
+}
+
+function fenceHas(tx, ty, orient) {
+  if (tx < 0 || ty < 0 || tx >= MAP_W || ty >= MAP_H) return false;
+  const e = fenceIndex.get(ty * MAP_W + tx);
+  if (!e) return false;
+  return orient === 'h' ? e.h : e.v;
+}
+
+/** Detect L-corner on an H segment that meets a V neighbour. */
+function fenceCornerType(f) {
+  if (f.orient !== 'h') return null;
+  const { tx, ty } = f;
+  if (fenceHas(tx, ty + 1, 'v')) {
+    if (!fenceHas(tx - 1, ty, 'h')) return 'nw';
+    if (!fenceHas(tx + 1, ty, 'h')) return 'ne';
+  }
+  if (fenceHas(tx, ty - 1, 'v')) {
+    if (!fenceHas(tx - 1, ty, 'h')) return 'sw';
+    if (!fenceHas(tx + 1, ty, 'h')) return 'se';
+  }
+  return null;
+}
+
 function renderFence(f) {
-  const lib = f.style === 'stone' ? (f.orient === 'h' ? art.props.wallH : art.props.wallV) : (f.orient === 'h' ? art.props.fenceH : art.props.fenceV);
+  const wood = f.style !== 'stone';
+  // V segments that sit under/over an H corner are already drawn by the corner sprite
+  if (f.orient === 'v') {
+    const above = fenceCornerType({ ...f, orient: 'h', ty: f.ty - 1, tx: f.tx, style: f.style });
+    const below = fenceCornerType({ ...f, orient: 'h', ty: f.ty + 1, tx: f.tx, style: f.style });
+    if ((above === 'nw' || above === 'ne') && fenceHas(f.tx, f.ty - 1, 'h')) return;
+    if ((below === 'sw' || below === 'se') && fenceHas(f.tx, f.ty + 1, 'h')) return;
+  }
+  const corner = fenceCornerType(f);
+  if (corner) {
+    const lib = wood ? art.props.fenceCorner[corner] : art.props.wallCorner[corner];
+    const v = lib[Math.floor(hash2(f.tx, f.ty, 88) * lib.length)];
+    ctx.drawImage(v.canvas, f.x, f.y);
+    // extend the vertical arm one tile so the L visibly continues into the side run
+    if (corner === 'nw' || corner === 'ne') {
+      const vLib = wood ? art.props.fenceV : art.props.wallV;
+      const vs = vLib[Math.floor(hash2(f.tx, f.ty + 1, 88) * vLib.length)];
+      ctx.drawImage(vs.canvas, f.x + 1, f.y + 16);
+    } else {
+      const vLib = wood ? art.props.fenceV : art.props.wallV;
+      const vs = vLib[Math.floor(hash2(f.tx, f.ty - 1, 88) * vLib.length)];
+      ctx.drawImage(vs.canvas, f.x + 1, f.y - 16);
+    }
+    return;
+  }
+  const lib = wood
+    ? (f.orient === 'h' ? art.props.fenceH : art.props.fenceV)
+    : (f.orient === 'h' ? art.props.wallH : art.props.wallV);
   const v = lib[Math.floor(hash2(f.tx, f.ty, 88) * lib.length)];
   if (f.orient === 'h') ctx.drawImage(v.canvas, f.x, f.y + 4);
-  else ctx.drawImage(v.canvas, f.x + 5, f.y);
-  // posts at wooden fence joints
-  if (f.style === 'wood' && f.orient === 'h' && hash2(f.tx, f.ty, 89) < 0.5) {
+  else ctx.drawImage(v.canvas, f.x + 1, f.y); // 14px wide, centered in tile
+  // posts at joints — same language for H and V runs
+  if (wood && f.orient === 'h' && fenceHas(f.tx - 1, f.ty, 'h')) {
     const post = art.props.fencePost[0];
-    ctx.drawImage(post.canvas, f.x - 1, f.y + 3);
+    ctx.drawImage(post.canvas, f.x - 2, f.y + 3);
+  }
+  if (wood && f.orient === 'v' && fenceHas(f.tx, f.ty - 1, 'v')) {
+    const post = art.props.fencePost[0];
+    ctx.drawImage(post.canvas, f.x + 4, f.y - 3);
   }
 }
 
@@ -1054,7 +1130,7 @@ function renderCraft() {
   const cats = CRAFT_CATS;
   for (const cat of cats) {
     const wBtn = 30 + cat.length * 9;
-    if (ui.button(ctx, m, tx, py + 66, wBtn, 30, cat, 12)) { ui.craftCat = cat; audio.play('click'); }
+    if (ui.button(ctx, m, tx, py + 66, wBtn, 30, cat, 12)) { ui.craftCat = cat; ui.craftScroll = 0; audio.play('click'); }
     if (ui.craftCat === cat) {
       ctx.strokeStyle = C3(PAL.uiAccent);
       ctx.lineWidth = 2;
@@ -1064,24 +1140,36 @@ function renderCraft() {
   }
 
   const cat = ui.craftCat || 'ALL';
-  const list = crafting.visibleRecipes(true).filter((r) => cat === 'ALL' || r.cat === cat);
-  let y = py + 110;
-  if (list.length === 0) {
-    ui.text(ctx, 'No recipes known here yet. Explore and gather!', px + 26, y + 8, 14, [130, 112, 84]);
-  }
-  for (const r of list) {
-    if (y > py + ph - 64) break;
+  // show every recipe; locked / bench-gated ones render at half opacity
+  const list = RECIPES.filter((r) => cat === 'ALL' || r.cat === cat);
+  const rowH = 52;
+  const listTop = py + 110;
+  const listBot = py + ph - 48;
+  const visibleRows = Math.max(1, Math.floor((listBot - listTop) / rowH));
+  const maxScroll = Math.max(0, list.length - visibleRows);
+  ui.craftScroll = Math.max(0, Math.min(maxScroll, ui.craftScroll || 0));
+  const start = ui.craftScroll | 0;
+  let y = listTop;
+  for (let i = start; i < list.length; i++) {
+    const r = list[i];
+    if (y + rowH > listBot) break;
+    const unlocked = crafting.unlocked(r);
     const needsBench = r.station === 'bench' && !atBench;
     const afford = crafting.canAfford(r);
+    const owned = !!(r.tool && state.toolTiers[r.tool[0]] >= r.tool[1] && state.hasToolItem(r.tool[0]));
+    const available = unlocked && !needsBench && !owned;
+    const dim = !unlocked || needsBench;
+
+    ctx.save();
+    if (dim) ctx.globalAlpha = 0.5;
+
     ctx.fillStyle = 'rgba(110,82,56,0.12)';
     ctx.fillRect(px + 26, y, pw - 52, 46);
-    // result icon
     const outId = Object.keys(r.out)[0];
     const icon = r.tool ? ui.icons[`tool_${r.tool[0]}_${r.tool[1]}`] : ui.icons[outId];
     if (icon) ctx.drawImage(icon, px + 34, y + 8, 30, 30);
     const outN = r.out[outId];
     ui.text(ctx, r.name + (outN > 1 && !r.tool ? ` x${outN}` : ''), px + 76, y + 6, 14, PAL.uiInk, 'left', true);
-    // ingredient list with have/need coloring
     let ix = px + 76;
     for (const [id, n] of Object.entries(r.cost)) {
       const have = state.countItem(id);
@@ -1091,27 +1179,32 @@ function renderCraft() {
       ui.text(ctx, `${have}/${n}`, ix + 19, y + 27, 11, ok ? [86, 118, 70] : [176, 84, 68]);
       ix += 62;
     }
-    if (needsBench) {
+    if (!unlocked) {
+      const hint = ({ plank: 'gather wood', fiber: 'gather fiber', stone: 'mine stone', bench: 'build workbench' })[r.unlock] || 'locked';
+      ui.text(ctx, hint, px + pw - 210, y + 15, 12, [150, 120, 90], 'right');
+    } else if (needsBench) {
       ui.text(ctx, 'workbench', px + pw - 210, y + 15, 12, [150, 120, 90], 'right');
     }
-    const label = r.tool && state.toolTiers[r.tool[0]] >= r.tool[1] && state.hasToolItem(r.tool[0]) ? 'Owned' : 'Craft';
-    if (label === 'Craft' && ui.button(ctx, m, px + pw - 128, y + 8, 94, 30, 'Craft', 12)) {
-      if (needsBench) { audio.play('error'); state.toast('This needs a workbench nearby.'); }
-      else {
-        // shift-click crafts up to 5 at once
-        const reps = (input.down('ShiftLeft') || input.down('ShiftRight')) && !r.tool ? 5 : 1;
-        for (let i = 0; i < reps; i++) if (!crafting.craft(r)) break;
-      }
-    } else if (label === 'Owned') {
+
+    if (owned) {
       ui.text(ctx, 'Owned', px + pw - 81, y + 15, 12, [130, 112, 84], 'center');
+    } else if (ui.button(ctx, m, px + pw - 128, y + 8, 94, 30, 'Craft', 12)) {
+      if (!unlocked) { audio.play('error'); state.toast('Recipe not unlocked yet.'); }
+      else if (needsBench) { audio.play('error'); state.toast('This needs a workbench nearby.'); }
+      else {
+        const reps = (input.down('ShiftLeft') || input.down('ShiftRight')) && !r.tool ? 5 : 1;
+        for (let k = 0; k < reps; k++) if (!crafting.craft(r)) break;
+      }
     }
-    if (!afford && label === 'Craft') {
+    if ((!afford || !available) && !owned) {
       ctx.fillStyle = 'rgba(90,70,50,0.25)';
       ctx.fillRect(px + pw - 128, y + 8, 94, 30);
     }
-    y += 52;
+    ctx.restore();
+    y += rowH;
   }
-  ui.text(ctx, 'C to close  ·  Shift-click crafts 5', px + 26, py + ph - 30, 12, [120, 104, 78]);
+  const scrollHint = maxScroll > 0 ? '  ·  scroll for more' : '';
+  ui.text(ctx, 'C to close  ·  Shift-click crafts 5' + scrollHint, px + 26, py + ph - 30, 12, [120, 104, 78]);
 }
 
 // ---------------------------------------------------------------- furnace UI
@@ -1334,6 +1427,7 @@ function renderTitle() {
   const view = cam.rect();
   const objs = world.grid.query(view.x - 100, view.y - 100, view.x + view.w + 100, view.y + view.h + 100, queryBuf);
   objs.sort((a, b) => a.y - b.y);
+  rebuildFenceIndex();
   for (const o of objs) {
     if (o.removed) continue;
     if (o.type === 'building') ctx.drawImage(o.spec.canvas, o.x, o.y);
@@ -1377,7 +1471,7 @@ window.__av = {
   get state() { return state; }, get world() { return world; }, get cam() { return cam; },
   get crafting() { return crafting; }, get vehicles() { return vehicles; },
   get town() { return town; }, get animals() { return animals; }, get player() { return player; },
-  get ui() { return ui; },
+  get ui() { return ui; }, get art() { return art; },
   give(id, n = 1) { state.addItem(id, n); },
   hour(h) { state.timeMin = h * 60; },
   weather(k) { weather.kind = k; weather.rainLevel = k === 'rain' ? 0.5 : k === 'storm' ? 1 : 0; },

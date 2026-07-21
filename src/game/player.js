@@ -70,10 +70,48 @@ export class Player {
 
   tryMove(dx, dy) {
     // axis-separated movement for wall sliding
-    if (dx !== 0 && this.clear(this.x + dx, this.y)) this.x += dx;
-    if (dy !== 0 && this.clear(this.x, this.y + dy)) this.y += dy;
+    // if already stuck inside something, allow moves that reduce overlap
+    const stuck = !this.clear(this.x, this.y);
+    if (dx !== 0) {
+      const nx = this.x + dx;
+      if (this.clear(nx, this.y) || (stuck && this._overlapScore(nx, this.y) < this._overlapScore(this.x, this.y)))
+        this.x = nx;
+    }
+    if (dy !== 0) {
+      const ny = this.y + dy;
+      if (this.clear(this.x, ny) || (stuck && this._overlapScore(this.x, ny) < this._overlapScore(this.x, this.y)))
+        this.y = ny;
+    }
     this.x = Math.max(8, Math.min(MAP_W * TILE - 8, this.x));
     this.y = Math.max(8, Math.min(MAP_H * TILE - 8, this.y));
+  }
+
+  /** Rough penetration score — lower is freer. Used to crawl out when stuck. */
+  _overlapScore(nx, ny) {
+    const r = this.radius;
+    let score = 0;
+    const hits = this.world.grid.query(nx - 40, ny - 40, nx + 40, ny + 40);
+    for (const o of hits) {
+      if (o.removed) continue;
+      if (o.type === 'tree') {
+        const d = Math.hypot(o.x - nx, o.y - ny);
+        const pen = o.collR + r - d;
+        if (pen > 0) score += pen;
+      } else if (o.coll) {
+        if (o.coll.r !== undefined) {
+          const d = Math.hypot(o.x - nx, o.y - ny);
+          const pen = o.coll.r + r - d;
+          if (pen > 0) score += pen;
+        } else {
+          const cx = Math.max(o.coll.x0, Math.min(o.coll.x1, nx));
+          const cy = Math.max(o.coll.y0, Math.min(o.coll.y1, ny));
+          const d = Math.hypot(cx - nx, cy - ny);
+          const pen = r - d;
+          if (pen > 0) score += pen + 1;
+        }
+      }
+    }
+    return score;
   }
 
   clear(nx, ny) {
@@ -157,7 +195,15 @@ export class Player {
 
   placeStation(kind) {
     const s = this.state;
-    const { tx, ty } = this.facingTile();
+    let { tx, ty } = this.facingTile();
+    // never place on the tile you're standing on (edge-of-tile facing glitch)
+    if (tx === this.tileX && ty === this.tileY) {
+      const [dx, dy] = DIRS[this.dir];
+      tx += dx; ty += dy;
+    }
+    if (tx < 0 || ty < 0 || tx >= MAP_W || ty >= MAP_H) {
+      this.audio.play('error'); s.toast('Can\'t place that here.'); return;
+    }
     const idx = ty * MAP_W + tx;
     const w = this.world;
     const g = w.ground[idx];
@@ -167,8 +213,23 @@ export class Player {
     if (this.tileBlocked(tx, ty)) { this.audio.play('error'); s.toast('Too crowded — clear some space first.'); return; }
     this.crafting.placeStation(kind, tx, ty, this.propLib);
     s.removeSel(1);
+    this.ejectFromStations();
     if (kind === 'workbench') s.toast('Workbench placed. New recipes unlocked!');
     else s.toast('Furnace built. Feed it wood and something to smelt.');
+  }
+
+  /** Push the player out of any overlapping station collider (workbench/furnace). */
+  ejectFromStations() {
+    if (this.clear(this.x, this.y)) return;
+    for (let dist = 4; dist <= 28; dist += 4) {
+      for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const nx = this.x + dx * dist, ny = this.y + dy * dist;
+        if (this.clear(nx, ny)) {
+          this.x = nx; this.y = ny;
+          return;
+        }
+      }
+    }
   }
 
   // small stone chips fly on pickaxe impact (handled by main particle list)

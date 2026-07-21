@@ -77,9 +77,11 @@ export class Weather {
   ambience(nearWater, inForest, hour) {
     const night = hour < 5.5 || hour > 20.5;
     const dawnDusk = (hour > 5 && hour < 8) || (hour > 18 && hour < 21);
+    // nearWater is 0..1 proximity (not a hard on/off)
+    const water = Math.max(0, Math.min(1, nearWater));
     return {
       wind: this.wind * (this.kind === 'storm' ? 1 : 0.7),
-      water: nearWater ? 1 : 0,
+      water,
       rain: this.rainLevel,
       birds: night ? 0 : (inForest ? 1 : 0.45) * (this.rainLevel > 0 ? 0.15 : dawnDusk ? 1 : 0.6),
       crickets: night ? (this.rainLevel > 0 ? 0.2 : 0.8) : 0,
