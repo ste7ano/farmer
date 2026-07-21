@@ -14,7 +14,7 @@ export class Input {
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
     canvas.addEventListener('mousemove', (e) => {
-      this.mouse.x = e.clientX; this.mouse.y = e.clientY;
+      this.mouse.x = e.offsetX; this.mouse.y = e.offsetY;
     });
     canvas.addEventListener('mousedown', (e) => {
       if (e.button === 0) { this.mouse.down = true; this.mouse.clicked = true; }

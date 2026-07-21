@@ -8,7 +8,7 @@ import { generateCropArt, generateItemIcons } from './art/crops.js';
 import { buildWorld, TILE, MAP_W, MAP_H, GROUND, ZONE, fieldAt, WORLD_W, WORLD_H } from './world/map.js';
 import { ChunkManager, CHUNK_PX, CHUNKS_X, CHUNKS_Y } from './world/chunks.js';
 import { Input } from './core/input.js';
-import { Camera } from './core/camera.js';
+import { Camera, ZOOM } from './core/camera.js';
 import { AudioEngine } from './core/audio.js';
 import { GameState } from './game/state.js';
 import { Player } from './game/player.js';
@@ -22,8 +22,12 @@ import { CROPS, ITEMS, TOOLS, ANIMALS, SHOP_STOCK, RECIPES, VEHICLES, SMELTS, FU
 import { hash2 } from './core/rng.js';
 import { PAL } from './art/palette.js';
 
-const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d', { alpha: false });
+const worldCanvas = document.getElementById('world');
+const worldCtx = worldCanvas.getContext('2d', { alpha: false });
+const canvas = document.getElementById('ui');          // UI / input surface (display px)
+const uiCtx = canvas.getContext('2d', { alpha: true });
+let ctx = worldCtx;            // active draw context (world pass vs UI pass)
+let surface = worldCanvas;     // active surface for fullscreen fills
 
 let art, world, chunks, input, cam, audio, state, player, animals, weather, ui, animalArt, playerArt;
 let villagerArt, vehicleArt, crafting, town, vehicles;
@@ -133,11 +137,25 @@ function continueGame() {
 }
 
 function resize() {
-  canvas.width = window.innerWidth * devicePixelRatio;
-  canvas.height = window.innerHeight * devicePixelRatio;
-  cam.scale = cam.targetScale * devicePixelRatio;
-  cam.resize(canvas.width, canvas.height);
-  ctx.imageSmoothingEnabled = false;
+  // Art view size; CSS scales world canvas by exact integer ZOOM (pixelated).
+  const vw = Math.max(1, Math.floor(window.innerWidth / ZOOM));
+  const vh = Math.max(1, Math.floor(window.innerHeight / ZOOM));
+  const dw = vw * ZOOM;
+  const dh = vh * ZOOM;
+
+  worldCanvas.width = vw;
+  worldCanvas.height = vh;
+  worldCanvas.style.width = dw + 'px';
+  worldCanvas.style.height = dh + 'px';
+
+  canvas.width = dw;
+  canvas.height = dh;
+  canvas.style.width = dw + 'px';
+  canvas.style.height = dh + 'px';
+
+  cam.resize(dw, dh);
+  worldCtx.imageSmoothingEnabled = false;
+  uiCtx.imageSmoothingEnabled = false;
 }
 
 // ============================================================== game loop
@@ -197,12 +215,9 @@ function update(dt) {
   // hotbar selection
   for (let i = 0; i < 10; i++) if (input.hit('Digit' + ((i + 1) % 10))) { state.hotbarSel = i; audio.play('click'); }
   if (input.mouse.wheel !== 0) {
-    if (input.down('ControlLeft') || input.down('ControlRight')) cam.zoom(input.mouse.wheel);
-    else if (ui.mode === 'craft') ui.craftScroll = (ui.craftScroll || 0) + input.mouse.wheel;
+    if (ui.mode === 'craft') ui.craftScroll = (ui.craftScroll || 0) + input.mouse.wheel;
     else { state.hotbarSel = (state.hotbarSel + input.mouse.wheel + 10) % 10; audio.play('click'); }
   }
-  if (input.hit('BracketLeft')) cam.zoom(1);
-  if (input.hit('BracketRight')) cam.zoom(-1);
 
   if (fading) {
     fading.t += dt;
@@ -363,21 +378,30 @@ function interact() {
 }
 
 // ============================================================== rendering
-function render(time) {
-  const scale = cam.scale;
-  // snap camera to art-pixel grid to avoid shimmer
-  const camX = Math.round(cam.x * scale) / scale;
-  const camY = Math.round(cam.y * scale) / scale;
-  const view = { x: camX, y: camY, w: cam.vw, h: cam.vh };
-
+function beginWorldPass() {
+  ctx = worldCtx;
+  surface = worldCanvas;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#1a2416';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, surface.width, surface.height);
+  ctx.setTransform(1, 0, 0, 1, -cam.x, -cam.y);
+  ctx.imageSmoothingEnabled = false;
+}
+
+function beginUIPass() {
+  ctx = uiCtx;
+  surface = canvas;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = false;
+}
+
+function render(time) {
+  const view = { x: cam.x, y: cam.y, w: cam.vw, h: cam.vh };
 
   if (ui.mode === 'title') { renderTitle(); return; }
 
-  ctx.setTransform(scale, 0, 0, scale, -camX * scale, -camY * scale);
-  ctx.imageSmoothingEnabled = false;
+  beginWorldPass();
 
   // 1. ground chunks
   chunks.ensureVisible(view);
@@ -504,9 +528,10 @@ function render(time) {
   // 9. lighting (multiply tint + additive night lights)
   renderLighting(view, time);
 
+  beginUIPass();
+
   // 10. sleep fade
   if (fadeAlpha > 0) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = `rgba(12,14,20,${fadeAlpha})`;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     fadeAlpha = fading ? fadeAlpha : 0;
@@ -632,11 +657,11 @@ function renderFence(f) {
     if (corner === 'nw' || corner === 'ne') {
       const vLib = wood ? art.props.fenceV : art.props.wallV;
       const vs = vLib[Math.floor(hash2(f.tx, f.ty + 1, 88) * vLib.length)];
-      ctx.drawImage(vs.canvas, f.x + 1, f.y + 16);
+      ctx.drawImage(vs.canvas, f.x + 4, f.y + 16);
     } else {
       const vLib = wood ? art.props.fenceV : art.props.wallV;
       const vs = vLib[Math.floor(hash2(f.tx, f.ty - 1, 88) * vLib.length)];
-      ctx.drawImage(vs.canvas, f.x + 1, f.y - 16);
+      ctx.drawImage(vs.canvas, f.x + 4, f.y - 16);
     }
     return;
   }
@@ -644,9 +669,10 @@ function renderFence(f) {
     ? (f.orient === 'h' ? art.props.fenceH : art.props.fenceV)
     : (f.orient === 'h' ? art.props.wallH : art.props.wallV);
   const v = lib[Math.floor(hash2(f.tx, f.ty, 88) * lib.length)];
+  // H: 16x8 at y+4 · V: 8x16 at x+4 — same offset, same rail thickness
   if (f.orient === 'h') ctx.drawImage(v.canvas, f.x, f.y + 4);
-  else ctx.drawImage(v.canvas, f.x + 1, f.y); // 14px wide, centered in tile
-  // posts at joints — same language for H and V runs
+  else ctx.drawImage(v.canvas, f.x + 4, f.y);
+  // posts at joints — same sprite for both orientations
   if (wood && f.orient === 'h' && fenceHas(f.tx - 1, f.ty, 'h')) {
     const post = art.props.fencePost[0];
     ctx.drawImage(post.canvas, f.x - 2, f.y + 3);
@@ -766,14 +792,14 @@ function renderWeather(view, time) {
   }
   if (weather.kind === 'fog') {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    const g = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+    const g = ctx.createLinearGradient(0, 0, surface.width, surface.height);
     const w1 = 0.5 + 0.5 * Math.sin(weather.fogT * 0.3);
     g.addColorStop(0, `rgba(214,220,214,${0.16 + w1 * 0.08})`);
     g.addColorStop(0.5, `rgba(222,226,220,${0.26 - w1 * 0.06})`);
     g.addColorStop(1, `rgba(214,220,214,${0.16 + w1 * 0.08})`);
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.setTransform(cam.scale, 0, 0, cam.scale, -view.x * cam.scale, -view.y * cam.scale);
+    ctx.fillRect(0, 0, surface.width, surface.height);
+    ctx.setTransform(1, 0, 0, 1, -view.x, -view.y);
   }
 }
 
@@ -783,12 +809,12 @@ function renderLighting(view, time) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = C3(tint);
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, surface.width, surface.height);
     ctx.globalCompositeOperation = 'source-over';
   }
   const dark = weather.darkness(state.hour);
   if (dark > 0.05) {
-    ctx.setTransform(cam.scale, 0, 0, cam.scale, -view.x * cam.scale, -view.y * cam.scale);
+    ctx.setTransform(1, 0, 0, 1, -view.x, -view.y);
     ctx.globalCompositeOperation = 'lighter';
     // warm building lights spilling at doors
     for (const b of world.buildings) {
@@ -857,7 +883,7 @@ function C3(rgb) { return `rgb(${rgb[0] | 0},${rgb[1] | 0},${rgb[2] | 0})`; }
 
 // ============================================================== HUD & screens
 function uiMouse() {
-  return { x: input.mouse.x * devicePixelRatio, y: input.mouse.y * devicePixelRatio, clicked: input.mouse.clicked };
+  return { x: input.mouse.x, y: input.mouse.y, clicked: input.mouse.clicked };
 }
 
 function renderHUD(time) {
@@ -1384,7 +1410,7 @@ function renderMenu() {
   const m = uiMouse();
   ctx.fillStyle = 'rgba(20,24,16,0.55)';
   ctx.fillRect(0, 0, W, H);
-  const pw = 360, ph = 400;
+  const pw = 360, ph = 340;
   const px = (W - pw) / 2, py = (H - ph) / 2;
   ui.drawPanel(ctx, px, py, pw, ph, 3);
   ui.text(ctx, 'Paused', px + pw / 2, py + 24, 20, PAL.uiInk, 'center', true);
@@ -1398,24 +1424,13 @@ function renderMenu() {
     audio.play('click');
   }
   y += 54;
-  if (ui.button(ctx, m, px + 40, y, pw - 80, 40, `Zoom: ${cam.targetScale / devicePixelRatio}x`)) {
-    cam.zoom(cam.targetScale >= 3 * devicePixelRatio ? -3 : 1);
-    audio.play('click');
-  }
-  y += 54;
   ui.text(ctx, 'WASD move · Shift run · Space/Click use', px + pw / 2, y + 6, 12, [120, 104, 78], 'center');
   ui.text(ctx, 'F interact · Tab inventory · wheel hotbar', px + pw / 2, y + 24, 12, [120, 104, 78], 'center');
-  ui.text(ctx, 'Ctrl+wheel or [ ] zoom', px + pw / 2, y + 42, 12, [120, 104, 78], 'center');
+  ui.text(ctx, 'Esc pause · sleep in bed at night', px + pw / 2, y + 42, 12, [120, 104, 78], 'center');
 }
 
 function renderTitle() {
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  const W = canvas.width, H = canvas.height;
-  const m = uiMouse();
-  // world glimpse behind the title
-  const scale = cam.scale;
-  ctx.setTransform(scale, 0, 0, scale, -cam.x * scale, -cam.y * scale);
-  ctx.imageSmoothingEnabled = false;
+  beginWorldPass();
   chunks.ensureVisible(cam.rect());
   const cx0 = Math.max(0, Math.floor(cam.x / CHUNK_PX)), cy0 = Math.max(0, Math.floor(cam.y / CHUNK_PX));
   const cx1 = Math.min(CHUNKS_X - 1, Math.floor((cam.x + cam.vw) / CHUNK_PX)), cy1 = Math.min(CHUNKS_Y - 1, Math.floor((cam.y + cam.vh) / CHUNK_PX));
@@ -1436,8 +1451,10 @@ function renderTitle() {
   }
   for (const o of objs) if (!o.removed && o.type === 'tree')
     ctx.drawImage(o.spec.canvas, Math.round(o.x - o.spec.w / 2), Math.round(o.y - o.spec.h / 2));
+  beginUIPass();
 
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const W = canvas.width, H = canvas.height;
+  const m = uiMouse();
   ctx.fillStyle = 'rgba(22,30,18,0.45)';
   ctx.fillRect(0, 0, W, H);
 

@@ -9,20 +9,37 @@
     margin: 0; padding: 0; width: 100%; height: 100%;
     background: #1a2416; overflow: hidden;
   }
-  canvas {
-    display: block; width: 100vw; height: 100vh;
-    image-rendering: pixelated; image-rendering: crisp-edges;
+  #stage {
+    position: relative;
+    width: fit-content;
+    height: fit-content;
+  }
+  /* Art buffer — CSS nearest-neighbor upscale (avoids canvas drawImage scale bugs) */
+  #world {
+    display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+  /* HUD / menus at display resolution, stacked on top */
+  #ui {
+    display: block;
+    position: absolute;
+    left: 0; top: 0;
     cursor: default;
   }
   #boot {
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
     color: #cfe3a8; font: 14px monospace; background: #1a2416;
     transition: opacity .6s; pointer-events: none;
+    z-index: 2;
   }
 </style>
 </head>
 <body>
-<canvas id="game"></canvas>
+<div id="stage">
+  <canvas id="world"></canvas>
+  <canvas id="ui"></canvas>
+</div>
 <div id="boot">growing the valley&hellip;</div>
 <script type="module" src="src/main.js"></script>
 </body>

@@ -135,13 +135,22 @@ function genLilypad(seed) {
 }
 
 // --- fences & walls -------------------------------------------------------------
-// Wood fence: H = post-and-rail panels; V = matching top-down boards with joint posts.
+// Wood fence: H and V are the same post-and-rail language (V is the rotated H rails).
 function drawFenceRailsH(p, x0, x1, yTop) {
   for (let x = x0; x <= x1; x++) {
     p.put(x, yTop, PAL.woodLight);
     p.put(x, yTop + 1, PAL.woodMid);
     p.put(x, yTop + 3, PAL.woodMid);
     p.put(x, yTop + 4, PAL.woodDark);
+  }
+}
+function drawFenceRailsV(p, y0, y1, xLeft) {
+  // exact rotate of drawFenceRailsH: two 2px rails with a 1px gap
+  for (let y = y0; y <= y1; y++) {
+    p.put(xLeft, y, PAL.woodLight);
+    p.put(xLeft + 1, y, PAL.woodMid);
+    p.put(xLeft + 3, y, PAL.woodMid);
+    p.put(xLeft + 4, y, PAL.woodDark);
   }
 }
 function drawFencePostAt(p, cx, cy) {
@@ -157,30 +166,11 @@ function genFenceH(seed) {
   return { canvas: p.toCanvas(), w: 16, h: 8, kind: 'fence' };
 }
 
-// Vertical run: same visual weight as H — chunky dual boards (posts drawn at joints).
+// Vertical = same rail thickness as H (8px wide band), not fat boards
 function genFenceV(seed) {
-  const p = new Pix(14, 16);
-  for (let y = 0; y < 16; y++) {
-    // left board (~3px)
-    p.put(3, y, PAL.woodLight);
-    p.put(4, y, PAL.woodMid);
-    p.put(5, y, PAL.woodMid);
-    if (hash2(3, y, seed) < 0.14) p.put(4, y, PAL.woodDark);
-    // right board (~3px)
-    p.put(8, y, PAL.woodMid);
-    p.put(9, y, PAL.woodDark);
-    p.put(10, y, PAL.woodDark);
-    if (hash2(9, y, seed) < 0.12) p.put(8, y, PAL.woodLight);
-    // soft outer shade so it doesn't read as a hairline
-    p.put(2, y, PAL.woodOutline, 110);
-    p.put(11, y, PAL.woodOutline, 130);
-  }
-  // slight mid “plank seam” every few pixels
-  for (let y = 2; y < 16; y += 5) {
-    p.put(5, y, PAL.woodDark, 180);
-    p.put(8, y, PAL.woodLight, 160);
-  }
-  return { canvas: p.toCanvas(), w: 14, h: 16, kind: 'fence' };
+  const p = new Pix(8, 16);
+  drawFenceRailsV(p, 0, 15, 2);
+  return { canvas: p.toCanvas(), w: 8, h: 16, kind: 'fence' };
 }
 
 function genFencePost(seed) {
@@ -190,41 +180,25 @@ function genFencePost(seed) {
   return { canvas: p.toCanvas(), w: 7, h: 8, kind: 'fence' };
 }
 
-// Clear L-corner (┌ ┐ └ ┘): shared post with both rail arms flush into it.
+// L-corner: thin H + V rails into one shared post (same scale as straight runs)
 function genFenceCorner(seed, corner) {
   const p = new Pix(16, 16);
+  // H drawn at tileY+4 with rails at local y=2 → world local y=6
+  // V drawn at tileX+4 with rails at local x=2 → world local x=6
   const hY = 6;
-  // V boards centered like genFenceV (drawn at tileX+1 → boards at local ~4..10)
-  const vLeft = 4;
-  const postX = (corner === 'nw' || corner === 'sw') ? 4 : 7;
+  const vX = 6;
+  const postX = (corner === 'nw' || corner === 'sw') ? 5 : 6;
   const postY = (corner === 'nw' || corner === 'ne') ? 4 : 6;
 
-  // horizontal rails
-  if (corner === 'nw' || corner === 'sw') drawFenceRailsH(p, postX + 2, 15, hY);
-  else drawFenceRailsH(p, 0, postX + 2, hY);
+  if (corner === 'nw' || corner === 'sw') drawFenceRailsH(p, postX + 3, 15, hY);
+  else drawFenceRailsH(p, 0, postX + 1, hY);
 
-  // vertical boards (match genFenceV thickness)
-  const y0 = (corner === 'nw' || corner === 'ne') ? postY + 2 : 0;
-  const y1 = (corner === 'nw' || corner === 'ne') ? 15 : postY + 3;
-  for (let y = y0; y <= y1; y++) {
-    p.put(vLeft, y, PAL.woodLight);
-    p.put(vLeft + 1, y, PAL.woodMid);
-    p.put(vLeft + 2, y, PAL.woodMid);
-    p.put(vLeft + 4, y, PAL.woodMid);
-    p.put(vLeft + 5, y, PAL.woodDark);
-    p.put(vLeft + 6, y, PAL.woodDark);
-  }
+  if (corner === 'nw' || corner === 'ne') drawFenceRailsV(p, postY + 4, 15, vX);
+  else drawFenceRailsV(p, 0, postY + 1, vX);
 
   drawFencePostAt(p, postX, postY);
 
-  // soft inner curve at the bend
-  const ix = postX + ((corner === 'nw' || corner === 'sw') ? 5 : -1);
-  const iy = postY + ((corner === 'nw' || corner === 'ne') ? 5 : -1);
-  p.put(ix, iy, PAL.woodMid);
-  p.put(ix + ((corner === 'nw' || corner === 'sw') ? 1 : -1), iy, PAL.woodLight);
-  p.put(ix, iy + ((corner === 'nw' || corner === 'ne') ? 1 : -1), PAL.woodLight);
-
-  p.outline(PAL.woodOutline, 0.5, seed);
+  p.outline(PAL.woodOutline, 0.45, seed);
   return { canvas: p.toCanvas(), w: 16, h: 16, kind: 'fenceCorner', corner };
 }
 
