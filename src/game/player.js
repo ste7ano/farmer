@@ -10,7 +10,13 @@ export class Player {
     this.world = world;
     this.state = state;
     this.audio = audio;
-    this.x = 70 * TILE; this.y = 74 * TILE;
+    this.x = 48 * TILE; this.y = 56 * TILE;
+    const sp = world.editorMarkers?.find((m) => m.type === 'playerSpawn')
+      || (world.sourceDoc?.meta?.playerSpawn && {
+        x: world.sourceDoc.meta.playerSpawn[0],
+        y: world.sourceDoc.meta.playerSpawn[1],
+      });
+    if (sp) { this.x = sp.x; this.y = sp.y; }
     this.dir = 2;
     this.speed = 62;
     this.runSpeed = 100;
@@ -82,8 +88,8 @@ export class Player {
       if (this.clear(this.x, ny) || (stuck && this._overlapScore(this.x, ny) < this._overlapScore(this.x, this.y)))
         this.y = ny;
     }
-    this.x = Math.max(8, Math.min(MAP_W * TILE - 8, this.x));
-    this.y = Math.max(8, Math.min(MAP_H * TILE - 8, this.y));
+    this.x = Math.max(8, Math.min((this.world.isInterior ? this.world.w : MAP_W) * TILE - 8, this.x));
+    this.y = Math.max(8, Math.min((this.world.isInterior ? this.world.h : MAP_H) * TILE - 8, this.y));
   }
 
   /** Rough penetration score — lower is freer. Used to crawl out when stuck. */
@@ -116,13 +122,13 @@ export class Player {
 
   clear(nx, ny) {
     const r = this.radius;
-    // tile solids (water, building footprints)
+    const mw = this.world.isInterior ? this.world.w : MAP_W;
+    const mh = this.world.isInterior ? this.world.h : MAP_H;
     for (const [ox, oy] of [[-r, -r], [r, -r], [-r, r], [r, r]]) {
       const tx = Math.floor((nx + ox) / TILE), ty = Math.floor((ny + oy) / TILE);
-      if (tx < 0 || ty < 0 || tx >= MAP_W || ty >= MAP_H) return false;
-      if (this.world.solid[ty * MAP_W + tx]) return false;
+      if (tx < 0 || ty < 0 || tx >= mw || ty >= mh) return false;
+      if (this.world.solid[ty * mw + tx]) return false;
     }
-    // object colliders
     const hits = this.world.grid.query(nx - 40, ny - 40, nx + 40, ny + 40);
     for (const o of hits) {
       if (o.removed) continue;

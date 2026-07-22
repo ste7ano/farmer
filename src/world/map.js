@@ -1,11 +1,14 @@
-// World authoring. The countryside is hand-composed (roads, water, farm, village,
-// pastures, forests) — procedural helpers only execute intentional compositions
-// (forest rings, hedgerows, decal budgets). Everything is deterministic.
+// World seed authoring (buildWorld). Runtime gameplay loads world DOCUMENTS —
+// this file's buildWorld() is only for first-run seed / Reset Map, never a
+// parallel live world that overrides authored saves.
+//
+// Compact Alder Vale — 176×120 tiles (was 320×224). Layout west→east:
+// forest/stream · farm · pond · village · town.
 
 import { Rng, hash2, fbm2 } from '../core/rng.js';
 
 export const TILE = 16;
-export const MAP_W = 320, MAP_H = 224;
+export const MAP_W = 176, MAP_H = 120;
 export const WORLD_W = MAP_W * TILE, WORLD_H = MAP_H * TILE;
 
 export const GROUND = { GRASS: 0, PATH: 1, WATER: 2, TILLED: 3, WATERED: 4, PEN: 5, ROWS: 6, ROAD: 8, WALK: 9, PARK: 10, PLAZA: 11 };
@@ -97,7 +100,7 @@ export class SpatialGrid {
 
 // ============================================================================
 export function buildWorld(treeLib, propLib, buildingLib) {
-  const rng = new Rng(20260719);
+  const rng = new Rng(20260721);
   const world = {
     pathF: makeField(), waterF: makeField(), rutF: makeField(), floorF: makeField(),
     asphF: makeField(),
@@ -110,7 +113,7 @@ export function buildWorld(treeLib, propLib, buildingLib) {
     trafficLoops: [], walkLoops: [], wildSpawns: [],
     homes: {},
     grid: new SpatialGrid(64),
-    occupied: [],       // {x, y, r} placement exclusion
+    occupied: [],
   };
   const occupy = (x, y, r) => world.occupied.push({ x, y, r });
   const isFree = (x, y, r) => {
@@ -122,34 +125,29 @@ export function buildWorld(treeLib, propLib, buildingLib) {
     return true;
   };
 
-  // ============================================================ ROADS
+  // ============================================================ DIRT PATHS
   const roads = [
-    { pts: [[79, 78.5], [96, 78], [118, 77.4], [138, 78.2], [152, 81], [162, 87], [166, 95], [166.5, 106], [164, 122], [161, 138], [160, 150]], w: 1.7, wear: 0.95, ruts: true },
-    { pts: [[60.5, 53], [61, 62], [64, 70], [70, 75], [79, 78.5]], w: 1.25, wear: 0.8 },
-    { pts: [[70, 75], [75, 62], [77.5, 56.5]], w: 1.1, wear: 0.72 },
-    { pts: [[118, 77.4], [120, 62], [124, 50], [127, 42]], w: 1.45, wear: 0.75, ruts: true },
-    { pts: [[70, 80], [66, 90], [60, 100], [57, 112], [56.5, 121]], w: 0.9, wear: 0.5, taper: 0.45 },
-    { pts: [[171, 100], [182, 106], [192, 113], [200, 121]], w: 0.75, wear: 0.34, taper: 0.5 },
-    { pts: [[160, 150], [150, 154], [141, 156]], w: 1.1, wear: 0.6 },
-    { pts: [[160, 150], [167, 146], [172, 143]], w: 1.0, wear: 0.55 },
-    { pts: [[130, 140], [118, 152], [107, 162], [101, 168]], w: 0.7, wear: 0.22, taper: 0.6 },
-    { pts: [[166, 95], [157, 97], [152.5, 100]], w: 0.9, wear: 0.5 },
-    { pts: [[166, 100], [172, 103], [176, 105.5]], w: 0.85, wear: 0.45 },
-    { pts: [[61, 70], [56, 71.5], [52.5, 72]], w: 0.75, wear: 0.4 },     // to coop
-    { pts: [[58.6, 51.8], [60.5, 53]], w: 0.7, wear: 0.55 },             // doorstep spur
-    // long country road east toward town: gravel with ruts, fades into the paved edge
-    { pts: [[166.5, 106], [176, 110], [190, 112], [204, 108], [214, 102], [220, 98.5]], w: 1.5, wear: 0.85, ruts: true },
+    // farm loop + yard
+    { pts: [[42, 48], [48, 48], [56, 47], [64, 48], [70, 52], [72, 58]], w: 1.35, wear: 0.9, ruts: true },
+    { pts: [[48, 48], [48, 56], [47, 62], [46, 68]], w: 1.1, wear: 0.75 },
+    { pts: [[56, 47], [56, 40], [58, 36]], w: 1.0, wear: 0.7 },
+    { pts: [[64, 48], [68, 42], [70, 38]], w: 0.95, wear: 0.65 },
+    // farm → village → town country road
+    { pts: [[72, 58], [82, 60], [94, 58], [106, 58], [118, 60], [128, 62]], w: 1.55, wear: 0.88, ruts: true },
+    // spur to pond
+    { pts: [[48, 68], [50, 76], [52, 84]], w: 0.85, wear: 0.45, taper: 0.4 },
+    // spur to pastures
+    { pts: [[94, 58], [96, 68], [98, 78]], w: 0.9, wear: 0.5 },
   ];
   world.roads = roads;
 
-  // ---------------------------------------------------- TOWN STREETS (asphalt)
-  // axis-aligned so lane markings and traffic stay clean
+  // ============================================================ TOWN STREETS
   const streets = [
-    { pts: [[220, 98.5], [312, 98.5]], w: 2.3, axis: 'h' },      // main street
-    { pts: [[252.5, 62], [252.5, 134]], w: 2.0, axis: 'v' },     // west cross
-    { pts: [[284.5, 62], [284.5, 134]], w: 2.0, axis: 'v' },     // east cross
-    { pts: [[248, 70.5], [308, 70.5]], w: 1.9, axis: 'h' },      // north street
-    { pts: [[248, 126.5], [308, 126.5]], w: 1.9, axis: 'h' },    // south street
+    { pts: [[128, 62], [170, 62]], w: 2.2, axis: 'h' },
+    { pts: [[140, 44], [140, 86]], w: 1.95, axis: 'v' },
+    { pts: [[156, 44], [156, 86]], w: 1.95, axis: 'v' },
+    { pts: [[136, 50], [166, 50]], w: 1.8, axis: 'h' },
+    { pts: [[136, 78], [166, 78]], w: 1.8, axis: 'h' },
   ];
   world.streets = streets;
   for (const st of streets) {
@@ -157,7 +155,6 @@ export function buildWorld(treeLib, propLib, buildingLib) {
       for (let cx = 0; cx < FW; cx++) {
         const { d } = polyDist(st.pts, cx, cy);
         if (d > st.w + 2.6) continue;
-        // 1.0 at asphalt edge, up to ~1.6 at center; sidewalk band below 1.0
         const v = d <= st.w ? 1 + (st.w - d) / st.w * 0.6
           : Math.max(0, 1 - (d - st.w) / 1.5);
         const i = cy * FW + cx;
@@ -165,33 +162,40 @@ export function buildWorld(treeLib, propLib, buildingLib) {
       }
   }
   world.crosswalks = [
-    { x: 252.5, y: 98.5, axis: 'v' }, { x: 284.5, y: 98.5, axis: 'v' },
-    { x: 252.5, y: 70.5, axis: 'v' }, { x: 284.5, y: 126.5, axis: 'v' },
-    { x: 268, y: 98.5, axis: 'h' },
+    { x: 140, y: 62, axis: 'v' }, { x: 156, y: 62, axis: 'v' },
+    { x: 140, y: 50, axis: 'v' }, { x: 156, y: 78, axis: 'v' },
+    { x: 148, y: 62, axis: 'h' },
   ];
   world.parkingRects = [
-    { x0: 269, y0: 91, x1: 282, y1: 96 },        // shopfront lot off main street
-    { x0: 240, y0: 113, x1: 250, y1: 125 },      // dealership lot (west of the cross street)
+    { x0: 148, y0: 56, x1: 154, y1: 60, id: 'shopfront', role: 'shopfront' },
+    { x0: 130, y0: 68, x1: 138, y1: 78, id: 'dealership', role: 'dealership' },
   ];
   world.plazaRects = [
-    { x0: 264, y0: 102, x1: 277, y1: 112 },      // town square
+    { x0: 144, y0: 64, x1: 152, y1: 72 },
   ];
 
-  // traffic loops (tile coords), each ring inset to its own lane
   world.trafficLoops = [
-    // north block ring
-    { pts: [[253.1, 71.1], [283.9, 71.1], [283.9, 97.9], [253.1, 97.9]], closed: true },
-    // south block ring
-    { pts: [[253.1, 99.1], [283.9, 99.1], [283.9, 125.9], [253.1, 125.9]], closed: true },
-    // long main-street run: out toward the countryside and back
-    { pts: [[224, 97.8], [305.5, 97.8], [305.5, 99.2], [224, 99.2]], closed: true },
+    { pts: [[140.6, 50.6], [155.4, 50.6], [155.4, 61.4], [140.6, 61.4]], closed: true },
+    { pts: [[140.6, 62.6], [155.4, 62.6], [155.4, 77.4], [140.6, 77.4]], closed: true },
+    { pts: [[130, 61.3], [168, 61.3], [168, 62.7], [130, 62.7]], closed: true },
   ];
-  // pedestrian loops on the sidewalks
   world.walkLoops = [
-    { pts: [[249, 94.6], [288, 94.6], [288, 74.4], [249, 74.4]], closed: true },
-    { pts: [[256, 102.4], [281, 102.4], [281, 122.6], [256, 122.6]], closed: true },
-    { pts: [[288.5, 94.6], [308, 94.6], [308, 102.4], [288.5, 102.4]], closed: true },
+    { pts: [[137, 58.5], [160, 58.5], [160, 52.5], [137, 52.5]], closed: true },
+    { pts: [[142, 64.5], [154, 64.5], [154, 74.5], [142, 74.5]], closed: true },
   ];
+  world.npcSpawns = [];
+  for (let i = 0; i < 8; i++) {
+    const li = i % world.walkLoops.length;
+    const pt = world.walkLoops[li].pts[0];
+    world.npcSpawns.push({
+      look: i % 11,
+      loop: li,
+      homeHour: 20.5 + (i % 5) * 0.45,
+      outHour: 7 + (i % 4) * 0.5,
+      x: pt[0] * TILE,
+      y: pt[1] * TILE,
+    });
+  }
 
   for (const r of roads) {
     for (let cy = 0; cy < FH; cy++)
@@ -201,7 +205,6 @@ export function buildWorld(treeLib, propLib, buildingLib) {
         let w = r.w * (r.taper ? (1 - r.taper * t) : 1);
         w += (fbm2(cx * 0.35, cy * 0.35, 3, 71) - 0.5) * 0.7;
         w = Math.max(0.35, w);
-        // full-strength core, quick falloff just outside the width
         const s = Math.max(0, Math.min(1, (w + 0.55 - d) / 0.9)) * r.wear;
         const i = cy * FW + cx;
         world.pathF[i] = Math.max(world.pathF[i], s);
@@ -222,11 +225,19 @@ export function buildWorld(treeLib, propLib, buildingLib) {
 
   // ============================================================ WATER
   const pondBlobs = [
-    { x: 55, y: 134, r: 12.5 }, { x: 47, y: 128, r: 8 }, { x: 64, y: 141, r: 9.5 },
-    { x: 50, y: 144, r: 7.5 }, { x: 61, y: 127, r: 6.5 },
+    { x: 48, y: 90, r: 10 }, { x: 42, y: 86, r: 6.5 }, { x: 54, y: 94, r: 7 },
+    { x: 45, y: 96, r: 5.5 },
   ];
-  const stream = { pts: [[31, -2], [33, 12], [30, 26], [34, 40], [40, 55], [38, 70], [42, 86], [47, 100], [46, 112], [48, 122]], w: 2.0 };
+  const stream = {
+    pts: [[18, -1], [20, 14], [18, 28], [22, 42], [28, 56], [34, 70], [40, 80], [44, 86]],
+    w: 1.85,
+  };
   world.pondBlobs = pondBlobs;
+  world.stream = stream;
+  world.waterBodies = [
+    { id: 'pond_main', kind: 'pond', x: 48, y: 90, r: 10 },
+    { id: 'stream_w', kind: 'stream', pts: structuredClone(stream.pts), width: stream.w },
+  ];
 
   for (let cy = 0; cy < FH; cy++)
     for (let cx = 0; cx < FW; cx++) {
@@ -246,81 +257,77 @@ export function buildWorld(treeLib, propLib, buildingLib) {
     for (let y = Math.max(0, y0); y < Math.min(MAP_H, y1); y++)
       for (let x = Math.max(0, x0); x < Math.min(MAP_W, x1); x++) world.zone[y * MAP_W + x] = z;
   };
-  zoneRect(46, 42, 92, 90, ZONE.FARM);
-  zoneRect(146, 80, 196, 118, ZONE.VILLAGE);
-  zoneRect(240, 56, 316, 140, ZONE.TOWN);
+  zoneRect(30, 28, 74, 72, ZONE.FARM);
+  zoneRect(86, 46, 116, 76, ZONE.VILLAGE);
+  zoneRect(128, 40, 172, 92, ZONE.TOWN);
 
   // ============================================================ BUILDINGS
   const addBuilding = (key, tx, ty, opts = {}) => {
     const spec = key.startsWith('house') ? buildingLib.houses[+key.slice(5)] : buildingLib[key];
-    const b = { type: 'building', key, spec, x: tx * TILE, y: ty * TILE, ...opts };
+    const b = { type: 'building', key, spec, x: tx * TILE, y: ty * TILE, id: `b_${key}_${tx}_${ty}`, ...opts };
     world.buildings.push(b);
     world.grid.insert(b, b.x, b.y, b.x + spec.w, b.y + spec.h);
     occupy(b.x + spec.w / 2, b.y + spec.h / 2, Math.max(spec.w, spec.h) / 2 + 20);
-    // solid tiles under footprint
     for (let y = Math.floor(b.y / TILE); y <= Math.floor((b.y + spec.h - 1) / TILE); y++)
       for (let x = Math.floor(b.x / TILE); x <= Math.floor((b.x + spec.w - 1) / TILE); x++)
         if (x >= 0 && y >= 0 && x < MAP_W && y < MAP_H) world.solid[y * MAP_W + x] = 1;
     if (opts.interact) {
       world.interactZones.push({
-        kind: opts.interact, label: opts.label,
+        kind: opts.interact, label: opts.label, buildingId: b.id, shopId: opts.shopId || null,
         x: b.x + spec.door.x - 14, y: b.y + spec.door.y - 6, w: 28, h: 20,
       });
     }
     return b;
   };
-  addBuilding('farmhouse', 56, 46, { interact: 'sleep', label: 'Sleep until morning' });
-  addBuilding('barn', 72, 48, { interact: 'barn', label: 'Barn storage' });
-  addBuilding('coop', 60, 69, { interact: 'coop', label: 'Collect eggs' });
-  addBuilding('shed', 84, 58);
-  addBuilding('shop', 158, 84, { interact: 'shop', label: 'General Store' });
-  addBuilding('house0', 172, 86);
-  addBuilding('house1', 150, 100);
-  addBuilding('house2', 170, 104);
-  addBuilding('house3', 183, 94);
 
-  // ------------------------------ TOWN buildings (fronts face the streets)
-  addBuilding('seedshop', 242, 87, { interact: 'shop', label: 'Farm Supply' });
-  addBuilding('cafe', 257, 88, { interact: 'flavor', label: 'The Acorn Cafe' });
-  addBuilding('grocery', 264, 86, { interact: 'shop', label: 'Grocery Market' });
-  addBuilding('clinic', 276, 87);
-  addBuilding('apt1', 292, 86);
-  addBuilding('townhall', 256, 102);
-  addBuilding('apt0', 288, 103);
-  addBuilding('garage', 296, 120);
-  addBuilding('dealership', 244, 108, { interact: 'dealer', label: 'Vale Motors' });
-  addBuilding('house0', 250, 62);
-  addBuilding('house2', 262, 61);
-  addBuilding('house1', 274, 62);
-  addBuilding('house3', 296, 61);
-  addBuilding('house1', 258, 130);
-  addBuilding('house2', 272, 131);
-  addBuilding('house0', 292, 130);
+  // farm
+  addBuilding('farmhouse', 38, 32, { interact: 'sleep', label: 'Sleep until morning' });
+  addBuilding('barn', 54, 34, { interact: 'barn', label: 'Barn storage' });
+  addBuilding('coop', 42, 52, { interact: 'coop', label: 'Collect eggs' });
+  addBuilding('shed', 62, 42);
+
+  // village
+  addBuilding('shop', 92, 50, { interact: 'shop', label: 'General Store', shopId: 'general' });
+  addBuilding('house0', 102, 50);
+  addBuilding('house1', 90, 62);
+  addBuilding('house2', 104, 62);
+
+  // town
+  addBuilding('seedshop', 132, 52, { interact: 'shop', label: 'Farm Supply', shopId: 'farm_supply' });
+  addBuilding('cafe', 144, 52, { interact: 'flavor', label: 'The Acorn Cafe' });
+  addBuilding('grocery', 152, 51, { interact: 'shop', label: 'Grocery Market', shopId: 'grocery' });
+  addBuilding('clinic', 160, 52);
+  addBuilding('townhall', 144, 64);
+  addBuilding('dealership', 130, 68, { interact: 'dealer', label: 'Vale Motors' });
+  addBuilding('garage', 162, 72);
+  addBuilding('apt0', 160, 64);
+  addBuilding('house0', 136, 40);
+  addBuilding('house2', 148, 40);
+  addBuilding('house1', 136, 80);
+  addBuilding('house3', 150, 80);
 
   // ============================================================ PENS / FIELDS / PLOTS
   world.penRects = [
-    { x0: 167, y0: 137, x1: 180, y1: 148, kind: 'pen', fence: 'wood', gate: { side: 'w', at: 142 } },
-    { x0: 128, y0: 152, x1: 154, y1: 176, kind: 'pasture', fence: 'stone', gate: { side: 'n', at: 141 } },
-    { x0: 158, y0: 155, x1: 186, y1: 178, kind: 'pasture', fence: 'wood', gate: { side: 'n', at: 172 } },
-    { x0: 57, y0: 68, x1: 70, y1: 78, kind: 'yard', fence: 'wood', gate: { side: 'n', at: 62 } },
+    { x0: 88, y0: 78, x1: 100, y1: 90, kind: 'pen', fence: 'wood', gate: { side: 'n', at: 94 } },
+    { x0: 102, y0: 80, x1: 118, y1: 96, kind: 'pasture', fence: 'stone', gate: { side: 'n', at: 110 } },
+    { x0: 40, y0: 52, x1: 50, y1: 60, kind: 'yard', fence: 'wood', gate: { side: 'n', at: 44 } },
   ];
   world.homes = {
-    pigPen: { x0: 168, y0: 138, x1: 179, y1: 147 },
-    sheepPasture: { x0: 129, y0: 153, x1: 153, y1: 175 },
-    cowPasture: { x0: 159, y0: 156, x1: 185, y1: 177 },
-    coopYard: { x0: 58, y0: 69, x1: 69, y1: 77 },
+    pigPen: { x0: 89, y0: 79, x1: 99, y1: 89 },
+    sheepPasture: { x0: 103, y0: 81, x1: 117, y1: 95 },
+    cowPasture: { x0: 103, y0: 81, x1: 117, y1: 95 },
+    coopYard: { x0: 41, y0: 53, x1: 49, y1: 59 },
   };
 
   world.fieldRects = [
-    { x0: 118, y0: 28, x1: 134, y1: 46 },
-    { x0: 137, y0: 28, x1: 152, y1: 42 },
-    { x0: 120, y0: 50, x1: 140, y1: 62 },
+    { x0: 74, y0: 24, x1: 90, y1: 38 },
+    { x0: 92, y0: 26, x1: 108, y1: 40 },
   ];
   for (const f of world.fieldRects) zoneRect(f.x0, f.y0, f.x1, f.y1, ZONE.FIELD);
 
   world.plotRects = [
-    { x0: 50, y0: 58, x1: 62, y1: 67 },
-    { x0: 50, y0: 70, x1: 57, y1: 80 },
+    { x0: 34, y0: 44, x1: 44, y1: 52 },
+    { x0: 52, y0: 48, x1: 60, y1: 56 },
   ];
 
   // ============================================================ TILE LOGIC
@@ -354,7 +361,7 @@ export function buildWorld(treeLib, propLib, buildingLib) {
     for (let y = r.y0; y < r.y1; y++)
       for (let x = r.x0; x < r.x1; x++) world.zone[y * MAP_W + x] = ZONE.PASTURE;
 
-  // ============================================================ FENCES / WALLS
+  // ============================================================ FENCES
   const addFence = (tx, ty, style, orient) => {
     const f = { type: 'fence', style, orient, tx, ty, x: tx * TILE, y: ty * TILE };
     world.fences.push(f);
@@ -375,33 +382,34 @@ export function buildWorld(treeLib, propLib, buildingLib) {
       if (!(g.side === 'e' && Math.abs(y - g.at) <= 1)) addFence(pen.x1 - 1, y, pen.fence, 'v');
     }
   }
-  // farm yard boundary: partial, weathered (gaps on purpose)
-  for (let x = 48; x < 90; x++) {
-    if (x % 13 === 6 || (x > 76 && x < 82)) continue;   // gate + broken sections
+  // farm yard boundary (partial)
+  for (let x = 32; x < 72; x++) {
+    if (x % 11 === 5 || (x > 58 && x < 64)) continue;
     if (hash2(x, 1, 5) < 0.06) continue;
-    addFence(x, 43, 'wood', 'h');
+    addFence(x, 30, 'wood', 'h');
   }
-  for (let y = 44; y < 88; y++) {
+  for (let y = 31; y < 70; y++) {
     if (hash2(2, y, 5) < 0.07) continue;
-    if (y > 76 && y < 81) continue;
-    addFence(47, y, 'wood', 'v');
+    if (y > 60 && y < 65) continue;
+    addFence(31, y, 'wood', 'v');
   }
-  for (let y = 44; y < 88; y++) {
-    if (y >= 76 && y <= 81) continue;                    // main gate east
+  for (let y = 31; y < 70; y++) {
+    if (y >= 54 && y <= 60) continue; // east gate to country road
     if (hash2(3, y, 9) < 0.07) continue;
-    addFence(90, y, 'wood', 'v');
+    addFence(72, y, 'wood', 'v');
   }
-  for (let x = 48; x < 90; x++) {
-    if (x >= 68 && x <= 71) continue;                    // south gap to the pond trail
+  for (let x = 32; x < 72; x++) {
+    if (x >= 46 && x <= 50) continue; // south gap to pond trail
     if (hash2(x, 4, 9) < 0.08) continue;
-    addFence(x, 88, 'wood', 'h');
+    addFence(x, 70, 'wood', 'h');
   }
-  // field walls along the big plowed fields (reference: field borders)
   for (const f of world.fieldRects) {
-    for (let x = f.x0 - 1; x <= f.x1; x++) { if (hash2(x, f.y0, 7) > 0.12) addFence(x, f.y0 - 1, 'stone', 'h'); }
+    for (let x = f.x0 - 1; x <= f.x1; x++) {
+      if (hash2(x, f.y0, 7) > 0.12) addFence(x, f.y0 - 1, 'stone', 'h');
+    }
   }
 
-  // ============================================================ TREES
+  // ============================================================ TREES / PROPS
   let treeId = 0;
   const addTree = (species, x, y, opts = {}) => {
     const variants = treeLib[species];
@@ -418,7 +426,6 @@ export function buildWorld(treeLib, propLib, buildingLib) {
     return t;
   };
   const clearAt = (x, y, r) => {
-    // no trees on paths, roads, water, pens, fields, buildings
     if (fieldAt(world.pathF, x, y) > 0.18) return false;
     if (fieldAt(world.asphF, x, y) > 0.12) return false;
     if (fieldAt(world.waterF, x, y) > -0.35) return false;
@@ -437,7 +444,6 @@ export function buildWorld(treeLib, propLib, buildingLib) {
     return isFree(x, y, r);
   };
 
-  // forest blob: rings composition (core giants -> mid -> edge shrubs)
   const forest = (cx, cy, r, seed, density = 1) => {
     const frng = new Rng(seed);
     const edgeWob = (ang) => 1 + (fbm2(Math.cos(ang) * 2 + cx * 0.01, Math.sin(ang) * 2 + cy * 0.01, 3, seed) - 0.5) * 0.7;
@@ -446,7 +452,7 @@ export function buildWorld(treeLib, propLib, buildingLib) {
       const ang = frng.range(0, Math.PI * 2);
       const rad = Math.sqrt(frng.next()) * r * edgeWob(ang);
       const x = (cx + Math.cos(ang) * rad) * TILE, y = (cy + Math.sin(ang) * rad) * TILE;
-      const rel = rad / (r * edgeWob(ang));       // 0 core .. 1 edge
+      const rel = rad / (r * edgeWob(ang));
       let species;
       if (rel < 0.45) species = frng.chance(0.22) ? 'oakBig' : frng.chance(0.18) ? 'fir' : 'oak';
       else if (rel < 0.75) species = frng.pick(['oak', 'olive', 'linden', 'oak']);
@@ -454,7 +460,6 @@ export function buildWorld(treeLib, propLib, buildingLib) {
       const size = treeLib[species][0].w;
       if (!clearAt(x, y, size * 0.34)) continue;
       addTree(species, x, y, { tight: rel < 0.5 });
-      // mark forest floor + zone
       const fr = 2.2;
       for (let dy = -fr; dy <= fr; dy++)
         for (let dx = -fr; dx <= fr; dx++) {
@@ -466,8 +471,7 @@ export function buildWorld(treeLib, propLib, buildingLib) {
       const zx = Math.floor(x / TILE), zy = Math.floor(y / TILE);
       if (world.zone[zy * MAP_W + zx] === ZONE.MEADOW) world.zone[zy * MAP_W + zx] = ZONE.FOREST;
     }
-    // understory props
-    const nProps = Math.round(r * density * 1.5);
+    const nProps = Math.round(r * density * 1.4);
     for (let i = 0; i < nProps; i++) {
       const ang = frng.range(0, Math.PI * 2);
       const rad = Math.sqrt(frng.next()) * r * 0.9;
@@ -479,6 +483,7 @@ export function buildWorld(treeLib, propLib, buildingLib) {
 
   const addProp = (kind, x, y, opts = {}) => {
     const variants = propLib[kind];
+    if (!variants?.length) return null;
     const vi = Math.floor(hash2(Math.round(x), Math.round(y), 31) * variants.length);
     const spec = variants[vi];
     const pr = { type: 'prop', kind, vi, spec, x, y, ...opts };
@@ -491,293 +496,115 @@ export function buildWorld(treeLib, propLib, buildingLib) {
   };
   world.addPropFn = addProp;
 
-  // --- forest placement ---
-  forest(22, 90, 17, 101, 1.15);
-  forest(18, 130, 15, 102, 1.1);
-  forest(28, 168, 18, 103, 1.15);
-  forest(14, 50, 13, 104, 1.0);
-  forest(64, 106, 10, 105, 0.95);       // between farm and pond (trail cuts through)
-  forest(80, 122, 9, 106, 0.9);
-  forest(100, 196, 20, 107, 1.15);      // south wilderness
-  forest(140, 200, 17, 108, 1.1);
-  forest(60, 196, 15, 109, 1.05);
-  forest(205, 60, 15, 110, 1.1);        // east border
-  forest(210, 100, 13, 111, 1.05);
-  forest(206, 150, 16, 112, 1.1);
-  forest(180, 30, 16, 113, 1.05);       // north-east woods by the fields
-  forest(60, 20, 14, 114, 1.0);
-  forest(100, 12, 12, 115, 0.95);
-  forest(42, 28, 11, 122, 0.95);        // riverside copse in the NW gap
-  forest(16, 22, 10, 123, 0.9);
-  // countryside between hamlet and town: the drive to town stays scenic
-  forest(228, 66, 12, 116, 1.05);
-  forest(232, 132, 12, 117, 1.0);
-  forest(300, 44, 13, 118, 1.05);       // town outskirts north
-  forest(302, 150, 13, 119, 1.05);      // town outskirts south
-  forest(316, 100, 10, 120, 1.0);       // east border strip
-  forest(226, 170, 14, 121, 1.1);
+  // composed forests (fewer, tighter — map is smaller)
+  forest(14, 55, 12, 201, 1.1);
+  forest(16, 95, 13, 202, 1.1);
+  forest(36, 108, 11, 203, 1.05);
+  forest(12, 24, 10, 204, 0.95);
+  forest(62, 100, 9, 205, 0.95);
+  forest(78, 14, 11, 206, 1.0);
+  forest(118, 18, 10, 207, 0.95);
+  forest(168, 30, 9, 208, 1.0);
+  forest(170, 95, 10, 209, 1.05);
+  forest(120, 100, 9, 210, 0.95);
 
-  // pond tree ring (trees cluster around water, reference behavior)
-  for (let i = 0; i < 30; i++) {
+  // pond ring trees
+  for (let i = 0; i < 18; i++) {
     const ang = rng.range(0, Math.PI * 2);
     const b = rng.pick(world.pondBlobs);
-    const rad = b.r + rng.range(1.5, 6);
+    const rad = b.r + rng.range(1.5, 5);
     const x = (b.x + Math.cos(ang) * rad) * TILE, y = (b.y + Math.sin(ang) * rad * 0.9) * TILE;
     if (!clearAt(x, y, 16)) continue;
     addTree(rng.pick(['oak', 'olive', 'linden', 'shrub', 'oak']), x, y);
   }
 
-  // hedgerows along the main road (with gaps, mixed species — reference look)
+  // hedgerows along country road
   const hedge = (pts, offset, seed) => {
     const hrng = new Rng(seed);
     const line = offsetPolyline(pts, offset);
     for (let i = 0; i < line.length - 1; i++) {
       const [x0, y0] = line[i], [x1, y1] = line[i + 1];
       const len = Math.hypot(x1 - x0, y1 - y0);
-      const n = Math.floor(len / 2.4);
-      for (let j = 0; j < n; j++) {
-        if (hrng.chance(0.4)) continue;                  // gaps
-        const t = (j + hrng.range(0.1, 0.9)) / n;
-        const x = (x0 + (x1 - x0) * t + hrng.range(-0.8, 0.8)) * TILE;
-        const y = (y0 + (y1 - y0) * t + hrng.range(-0.8, 0.8)) * TILE;
-        const sp = hrng.pick(['oak', 'olive', 'linden', 'shrub', 'bushY', 'oak']);
-        if (!clearAt(x, y, treeLib[sp][0].w * 0.3)) continue;
-        addTree(sp, x, y, { tight: true });
+      const steps = Math.max(1, Math.floor(len * 1.1));
+      for (let s = 0; s < steps; s++) {
+        if (hrng.chance(0.28)) continue;
+        const t = s / steps;
+        const x = (x0 + (x1 - x0) * t) * TILE, y = (y0 + (y1 - y0) * t) * TILE;
+        if (!clearAt(x, y, 10)) continue;
+        addTree(hrng.pick(['shrub', 'bushY', 'sapling', 'olive']), x, y, { tight: true });
       }
     }
   };
-  hedge(roads[0].pts.slice(0, 5), 3.4, 301);
-  hedge(roads[0].pts.slice(1, 6), -3.6, 302);
-  hedge(roads[0].pts.slice(6), 3.2, 303);
-  hedge(roads[3].pts, -3.2, 304);
-  // the long road to town gets flanking hedgerows: the drive should be scenic
-  hedge(roads[12].pts, 3.6, 305);
-  hedge(roads[12].pts, -3.8, 306);
+  hedge(roads[4].pts, 2.2, 301);
+  hedge(roads[4].pts, -2.2, 302);
 
-  // lone meadow trees (sparse, eye-rest respected)
-  for (let i = 0; i < 90; i++) {
-    const x = rng.range(8, MAP_W - 8) * TILE, y = rng.range(8, MAP_H - 8) * TILE;
-    const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
-    const z = world.zone[ty * MAP_W + tx];
-    if (z !== ZONE.MEADOW) continue;
-    if (!clearAt(x, y, 60)) continue;                    // strong spacing in the open
-    addTree(rng.pick(['oak', 'oakBig', 'linden', 'olive']), x, y);
-  }
-  // shrub clusters in meadow corners
-  for (let i = 0; i < 40; i++) {
-    const x = rng.range(8, MAP_W - 8) * TILE, y = rng.range(8, MAP_H - 8) * TILE;
-    const z = world.zone[Math.floor(y / TILE) * MAP_W + Math.floor(x / TILE)];
-    if (z !== ZONE.MEADOW || !clearAt(x, y, 26)) continue;
-    const n = rng.int(2, 4);
-    for (let j = 0; j < n; j++) {
-      const xx = x + rng.range(-20, 20), yy = y + rng.range(-16, 16);
-      if (clearAt(xx, yy, 10)) addTree(rng.pick(['shrub', 'bushY', 'sapling']), xx, yy, { tight: true });
-    }
-  }
+  // farmyard props
+  addProp('well', 50 * TILE, 44 * TILE);
+  addProp('crate', 66 * TILE, 46 * TILE);
+  addProp('barrel', 67.5 * TILE, 46.5 * TILE);
+  addProp('bench', 44 * TILE, 40 * TILE);
 
-  // a few grand pasture trees inside pastures (shade trees)
-  const pastureTrees = [[134, 158], [150, 170], [163, 160], [181, 173]];
-  for (const [tx, ty] of pastureTrees) {
-    const x = tx * TILE, y = ty * TILE;
-    if (isFree(x, y, 30)) addTree('oakBig', x, y);
-  }
-
-  // ancient oak landmark (end of the overgrown track)
-  addTree('oakBig', 100 * TILE, 171 * TILE);
-  for (let i = 0; i < 6; i++) {
-    const a = rng.range(0, Math.PI * 2), r2 = rng.range(28, 52);
-    const x = 100 * TILE + Math.cos(a) * r2, y = 171 * TILE + Math.sin(a) * r2;
-    if (clearAt(x, y, 8)) addProp(rng.pick(['rockM', 'mushroom', 'rockS']), x, y);
-  }
-
-  // ============================================================ FARM & VILLAGE PROPS
-  const P = (kind, tx, ty) => addProp(kind, tx * TILE, ty * TILE);
-  // farmhouse surroundings
-  P('woodpile', 53.4, 49); P('barrel', 62.5, 51.5); P('flowerbed', 58, 52.6); P('flowerbed', 63.5, 46.5);
-  P('well', 68, 63);
-  P('crate', 78.2, 54.2); P('crate', 79.6, 55.1); P('barrel', 76.6, 53.8);
-  P('beebox', 87.5, 80); P('beebox', 89, 81.2);
-  P('trough', 63, 72.4);
-  // village
-  P('flowerbed', 161.5, 90.5); P('flowerbed', 168.5, 88);
-  P('barrel', 156, 88.5); P('crate', 154.6, 89.5);
-  P('well', 165, 97.5);
-  P('flowerbed', 152, 104.5); P('woodpile', 148.2, 103);
-  P('barrel', 174.5, 108.5); P('flowerbed', 186, 98.5);
-  P('crate', 176.8, 90);
-  // pasture troughs
-  P('trough', 140, 158); P('trough', 168, 160); P('trough', 178, 170); P('trough', 172, 140);
-  // pond shore vegetation & rocks
-  for (let i = 0; i < 26; i++) {
-    const b = rng.pick(pondBlobs);
+  // shore reeds
+  for (let i = 0; i < 14; i++) {
     const ang = rng.range(0, Math.PI * 2);
-    const rad = b.r + rng.range(-0.6, 1.2);
-    const x = (b.x + Math.cos(ang) * rad) * TILE, y = (b.y + Math.sin(ang) * rad) * TILE;
-    const wv = fieldAt(world.waterF, x, y);
-    if (wv > -0.4 && wv < 0.35) addProp(rng.pick(['reeds', 'reeds', 'rockWarm', 'rockS']), x, y, { noColl: true });
-  }
-  for (let i = 0; i < 12; i++) {
     const b = rng.pick(pondBlobs);
-    const ang = rng.range(0, Math.PI * 2);
-    const rad = rng.range(1, b.r * 0.6);
+    const rad = b.r * (0.85 + rng.range(0, 0.35));
     const x = (b.x + Math.cos(ang) * rad) * TILE, y = (b.y + Math.sin(ang) * rad) * TILE;
-    if (fieldAt(world.waterF, x, y) > 0.5) addProp(rng.chance(0.7) ? 'lilypad' : 'rockM', x, y, { noColl: true, inWater: true });
-  }
-  // stream banks: reeds, warm rocks and the odd lilypad along the whole run
-  for (let i = 0; i < 260; i++) {
-    const t = rng.next();
-    const seg = Math.floor(t * (stream.pts.length - 1));
-    const [x0, y0] = stream.pts[seg], [x1, y1] = stream.pts[Math.min(seg + 1, stream.pts.length - 1)];
-    const tt = rng.next();
-    const x = (x0 + (x1 - x0) * tt + rng.range(-4, 4)) * TILE, y = (y0 + (y1 - y0) * tt + rng.range(-1.5, 1.5)) * TILE;
-    const wv = fieldAt(world.waterF, x, y);
-    if (wv > -0.4 && wv < 0.3) {
-      const k = rng.next();
-      addProp(k < 0.62 ? 'reeds' : k < 0.82 ? 'rockWarm' : 'rockS', x, y, { noColl: true });
-    } else if (wv > 0.55 && rng.chance(0.12)) {
-      addProp('lilypad', x, y, { noColl: true, inWater: true });
-    }
-  }
-  // grassy tussocks just up the banks (shore looks lived-in, not mowed)
-  for (let i = 0; i < 60; i++) {
-    const t = rng.next();
-    const seg = Math.floor(t * (stream.pts.length - 1));
-    const [x0, y0] = stream.pts[seg], [x1, y1] = stream.pts[Math.min(seg + 1, stream.pts.length - 1)];
-    const tt = rng.next();
-    const x = (x0 + (x1 - x0) * tt + rng.range(-6, 6)) * TILE, y = (y0 + (y1 - y0) * tt + rng.range(-2, 2)) * TILE;
-    const wv = fieldAt(world.waterF, x, y);
-    if (wv > -1.2 && wv < -0.45 && isFree(x, y, 8)) {
-      const pr = addProp('wildgrass', x, y, { noColl: true });
-      pr.gather = { item: 'fiber', n: 1 };
-    }
-  }
-  // roadside pebbles & odd rocks
-  for (let i = 0; i < 30; i++) {
-    const x = rng.range(4, MAP_W - 4) * TILE, y = rng.range(4, MAP_H - 4) * TILE;
-    const pf = fieldAt(world.pathF, x, y);
-    if (pf > 0.1 && pf < 0.4 && isFree(x, y, 12)) addProp('rockS', x, y, { noColl: true });
-  }
-  // ============================================================ STONE DEPOSITS
-  // natural mineable outcrops: clustered in forests and rocky corners, a few in
-  // open meadows near the farm so early mining is reachable
-  let depId = 0;
-  const addDeposit = (sizeKey, x, y) => {
-    const variants = propLib[sizeKey];
-    const vi = Math.floor(hash2(Math.round(x), Math.round(y), 47) * variants.length);
-    const stages = variants[vi];
-    const spec = stages[0];
-    const pr = {
-      type: 'prop', kind: 'deposit', stages, vi, spec, x, y,
-      mineable: true, depId: depId++,
-      hp: sizeKey === 'depositL' ? 6 : sizeKey === 'depositM' ? 4 : 2,
-      maxHp: sizeKey === 'depositL' ? 6 : sizeKey === 'depositM' ? 4 : 2,
-      yield: sizeKey === 'depositL' ? 6 : sizeKey === 'depositM' ? 4 : 2,
-    };
-    world.props.push(pr);
-    world.grid.insert(pr, x - spec.w / 2, y - spec.h / 2, x + spec.w / 2, y + spec.h / 2);
-    pr.coll = { r: spec.collR };
-    occupy(x, y, spec.w * 0.5);
-    return pr;
-  };
-  // rocky cluster sites (composition, not uniform scatter)
-  const rockSites = [
-    [98, 96, 3], [44, 108, 4], [30, 150, 3], [116, 190, 4], [78, 178, 3],
-    [156, 26, 3], [196, 44, 4], [210, 128, 3], [232, 96, 3], [178, 168, 3],
-    [128, 88, 2], [92, 30, 3], [226, 44, 3], [244, 160, 3], [206, 76, 2],
-  ];
-  for (const [sx, sy, n] of rockSites) {
-    for (let i = 0; i < n; i++) {
-      const x = (sx + rng.range(-4, 4)) * TILE, y = (sy + rng.range(-3.5, 3.5)) * TILE;
-      if (!clearAt(x, y, 16)) continue;
-      addDeposit(rng.chance(0.3) ? 'depositL' : rng.chance(0.55) ? 'depositM' : 'depositS', x, y);
-    }
+    if (fieldAt(world.waterF, x, y) < -0.2 || fieldAt(world.waterF, x, y) > 0.8) continue;
+    addProp('reeds', x, y, { noColl: true });
   }
 
-  // ============================================================ WILD GRASS (fiber)
-  for (let i = 0; i < 130; i++) {
-    const x = rng.range(6, MAP_W - 6) * TILE, y = rng.range(6, MAP_H - 6) * TILE;
-    const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
-    const z = world.zone[ty * MAP_W + tx];
-    if (z !== ZONE.MEADOW && z !== ZONE.FOREST && z !== ZONE.FARM) continue;
-    if (!clearAt(x, y, 9)) continue;
-    const pr = addProp('wildgrass', x, y, { noColl: true });
-    pr.gather = { item: 'fiber', n: 2 };
+  // meadow flowers near farm
+  for (let i = 0; i < 22; i++) {
+    const x = rng.range(34, 70) * TILE, y = rng.range(34, 68) * TILE;
+    if (!clearAt(x, y, 6)) continue;
+    addProp(rng.pick(['wildgrass', 'flowerbed', 'mushroom', 'rockS']), x, y, { noColl: true });
   }
-  // fallen branches near forests: hand-gatherable wood before the first axe
-  for (let i = 0; i < 60; i++) {
-    const x = rng.range(6, MAP_W - 6) * TILE, y = rng.range(6, MAP_H - 6) * TILE;
-    const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
-    if (world.floorF[ty * FW + tx] < 0.15 && world.zone[ty * MAP_W + tx] !== ZONE.FOREST) continue;
+
+  // mineable stones
+  for (let i = 0; i < 10; i++) {
+    const x = rng.range(10, 40) * TILE, y = rng.range(70, 110) * TILE;
+    if (!clearAt(x, y, 12)) continue;
+    const pr = addProp(rng.pick(['rockM', 'rockWarm', 'rockS']), x, y);
+    if (pr) pr.mineable = true;
+  }
+
+  // fallen gatherable wood near forests
+  for (let i = 0; i < 8; i++) {
+    const x = rng.range(8, 30) * TILE, y = rng.range(40, 100) * TILE;
     if (!clearAt(x, y, 10)) continue;
     const pr = addProp('log', x, y);
-    pr.gather = { item: 'wood', n: 2 };
+    if (pr) pr.gather = { item: 'wood', n: 1 };
   }
-  // mark authored forest logs as gatherable too
-  for (const pr of world.props) if (pr.kind === 'log' && !pr.gather) pr.gather = { item: 'wood', n: 2 };
 
-  // ============================================================ WILD ANIMALS
   world.wildSpawns = [
-    { type: 'pig', variants: ['pig', 'pigSpot', 'pigDark'], x: 86, y: 128, r: 7, n: 3 },   // muddy forest edge
-    { type: 'pig', variants: ['pigSpot', 'pig'], x: 122, y: 108, r: 6, n: 2 },             // meadow
-    { type: 'pig', variants: ['pigDark', 'pig'], x: 122, y: 182, r: 7, n: 3 },             // south wilds
-    { type: 'sheep', variants: ['sheep'], x: 104, y: 58, r: 8, n: 3 },                     // open hills
-    { type: 'sheep', variants: ['sheep'], x: 210, y: 160, r: 7, n: 2 },
-    { type: 'cowB', variants: ['cowB', 'cowK'], x: 186, y: 58, r: 8, n: 2 },               // open grassland
-    { type: 'cowB', variants: ['cowB'], x: 232, y: 112, r: 6, n: 2 },
-    { type: 'chicken', variants: ['chicken'], x: 96, y: 86, r: 5, n: 3 },                  // farm outskirts
-    { type: 'chicken', variants: ['chicken'], x: 190, y: 100, r: 5, n: 2 },                // hamlet edge
+    { type: 'pig', variants: ['pig', 'pigSpot', 'pigDark'], x: 58, y: 98, r: 6, n: 3 },
+    { type: 'sheep', variants: ['sheep'], x: 108, y: 88, r: 6, n: 3 },
+    { type: 'chicken', variants: ['chicken'], x: 52, y: 56, r: 4, n: 3 },
   ];
 
-  // ============================================================ TOWN DRESSING
-  const townProp = (kind, tx, ty) => {
-    const pr = addProp(kind, tx * TILE, ty * TILE);
-    return pr;
-  };
-  // street lamps along main street + plaza (kept off the parking lots)
-  for (const [lx, ly] of [[246, 95.4], [259, 95.4], [267.5, 95.2], [286.5, 95.4], [296, 95.4], [308, 95.4],
-    [250, 102.2], [268, 101.8], [282, 102.2], [300, 102.2],
-    [256, 74.2], [272, 74.2], [296, 74.2], [258, 123.2], [278, 123.2]])
+  // town props
+  const townProp = (kind, tx, ty) => addProp(kind, tx * TILE, ty * TILE);
+  for (const [lx, ly] of [[138, 56], [148, 56], [158, 56], [138, 68], [158, 68]])
     townProp('lamp', lx, ly);
-  // plaza furniture
-  townProp('well', 270.5, 106.5);
-  townProp('bench', 266, 104); townProp('bench', 274.5, 104);
-  townProp('bench', 266, 109.5); townProp('bench', 274.5, 109.5);
-  townProp('planter', 265, 102.8); townProp('planter', 276, 102.8);
-  townProp('planter', 265, 111); townProp('planter', 276, 111);
-  // shopfront dressing
-  townProp('planter', 255.5, 92.6); townProp('planter', 263, 92.4);
-  townProp('bench', 279, 92.8);
-  townProp('sign', 243.4, 92.4);
-  townProp('crate', 266.2, 92.2); townProp('barrel', 267.6, 92.6);
-  // dealership lot dressing
-  townProp('dealersign', 241.6, 112.2);
-  townProp('planter', 249.4, 112.6);
-  // display cars parked in the lot (rendered by the vehicle renderer)
-  world.displayCars = [
-    { model: 'compact', color: 0, x: 242.5 * TILE, y: 116.5 * TILE, ang: Math.PI },
-    { model: 'sedan', color: 0, x: 245 * TILE, y: 116.5 * TILE, ang: Math.PI },
-    { model: 'pickup', color: 0, x: 247.5 * TILE, y: 116.5 * TILE, ang: Math.PI },
-    { model: 'compact', color: 2, x: 243.5 * TILE, y: 121.5 * TILE, ang: 0 },
-    { model: 'sedan', color: 2, x: 246.5 * TILE, y: 121.5 * TILE, ang: 0 },
-    // everyday cars in the shopfront lot (stalls face north into the kerb)
-    { model: 'sedan', color: 1, x: 271.4 * TILE, y: 92.6 * TILE, ang: 0 },
-    { model: 'compact', color: 1, x: 274.6 * TILE, y: 92.6 * TILE, ang: 0 },
-    { model: 'pickup', color: 2, x: 279.2 * TILE, y: 92.6 * TILE, ang: 0 },
-  ];
-  // town green trees (in planter-free corners)
-  for (const [tx2, ty2] of [[247, 76], [292, 78], [310, 92], [246, 104], [282, 116], [302, 130], [262, 66], [300, 66]]) {
+  townProp('well', 148, 68);
+  townProp('bench', 145, 66); townProp('bench', 150, 66);
+  townProp('planter', 144, 64.5); townProp('planter', 151, 64.5);
+  townProp('sign', 133, 56);
+  townProp('dealersign', 131, 68);
+  townProp('crate', 146, 56.5); townProp('barrel', 147.2, 56.8);
+
+  for (const [tx2, ty2] of [[134, 46], [162, 48], [168, 64], [134, 74], [162, 82]]) {
     const x = tx2 * TILE, y = ty2 * TILE;
-    if (clearAt(x, y, 20)) addTree(rng.pick(['linden', 'oak', 'olive']), x, y);
+    if (clearAt(x, y, 18)) addTree(rng.pick(['linden', 'oak', 'olive']), x, y);
   }
 
-  // stable ids for gatherables so removal persists across saves
   let gatherId = 0;
   for (const pr of world.props) if (pr.gather) pr.gatherId = gatherId++;
 
-  // starter field: a small worked plot by the farmhouse so the farm reads as
-  // lived-in from day one (and shows the player where tilling happens)
-  for (let ty = 54; ty <= 58; ty++)
-    for (let tx = 50; tx <= 57; tx++) {
+  // starter tilled plot by farmhouse
+  for (let ty = 40; ty <= 44; ty++)
+    for (let tx = 34; tx <= 40; tx++) {
       const i = ty * MAP_W + tx;
       if (world.ground[i] !== GROUND.GRASS || world.solid[i]) continue;
       if (fieldAt(world.pathF, tx * TILE + 8, ty * TILE + 8) > 0.15) continue;
@@ -786,5 +613,6 @@ export function buildWorld(treeLib, propLib, buildingLib) {
       world.ground[i] = GROUND.TILLED;
     }
 
+  world._nextTreeId = treeId;
   return world;
 }

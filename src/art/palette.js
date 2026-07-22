@@ -27,7 +27,7 @@ export const PAL = {
   foliageOutline: P('#20361c'),
 
   // paths / soil
-  pathFringe: P('#cbb183'),
+  pathFringe: P('#d4c09a'),
   pathLight:  P('#dbc094'),
   pathMid:    P('#cfa878'),
   pathWorn:   P('#b99167'),
@@ -47,7 +47,7 @@ export const PAL = {
   waterMid:   P('#6b9fc2'),
   waterDeep:  P('#527fa8'),
   waterSparkle:P('#dceef4'),
-  shoreOutline:P('#2e5877'),
+  shoreOutline:P('#8fb8c8'),
 
   // materials
   woodLight:  P('#8a6a48'),

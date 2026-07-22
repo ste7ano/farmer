@@ -3,6 +3,7 @@
 
 import { CROPS, ITEMS, TOOLS, DAY_LENGTH_SEC, DAY_START_H, DAY_END_H, SAVE_KEY, SAVE_VERSION } from './data.js';
 import { TILE, MAP_W, MAP_H, GROUND, ZONE } from '../world/map.js';
+import { canFarmAt } from '../world/parcels.js';
 
 // v1 saves predate the crafting/town update; the world layout also changed,
 // so v1 tile indices no longer line up. Start those players fresh.
@@ -191,8 +192,7 @@ export class GameState {
     const idx = ty * MAP_W + tx;
     const w = this.world;
     if (w.solid[idx] || w.ground[idx] !== GROUND.GRASS) return false;
-    if (w.zone[idx] !== ZONE.FARM) return false;
-    // not under trees/props/fences
+    if (!canFarmAt(w, this, tx, ty)) return false;
     const hits = w.grid.query(tx * TILE + 2, ty * TILE + 2, tx * TILE + 14, ty * TILE + 14);
     for (const o of hits) if (!o.removed && (o.type === 'tree' || o.coll)) return false;
     return true;

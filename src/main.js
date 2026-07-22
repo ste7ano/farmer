@@ -18,9 +18,17 @@ import { TownSystem } from './game/town.js';
 import { VehicleSystem } from './game/vehicle.js';
 import { Weather } from './game/weather.js';
 import { UI } from './ui/hud.js';
-import { CROPS, ITEMS, TOOLS, ANIMALS, SHOP_STOCK, RECIPES, VEHICLES, SMELTS, FUELS } from './game/data.js';
+import { CROPS, ITEMS, TOOLS, ANIMALS, SHOP_STOCK, shopStockFor, RECIPES, VEHICLES, SMELTS, FUELS } from './game/data.js';
+import { deliveryLot, rebuildBuildingInteract } from './world/stamp.js';
+import { canFarmAt, unlockParcel, parcelAt, inSpecialZone } from './world/parcels.js';
 import { hash2 } from './core/rng.js';
 import { PAL } from './art/palette.js';
+import {
+  captureWorldDocument, instantiateWorld, loadWorldDocument, saveWorldDocument,
+  clearWorldDocument, createEmptyWorld, loadWorldBackup, listWorldBackups,
+} from './world/document.js';
+import { instantiateInterior, findMarker, createInteriorDoc, linkBuildingInterior } from './world/interiors.js';
+import { MapEditor } from './editor/editor.js';
 
 const worldCanvas = document.getElementById('world');
 const worldCtx = worldCanvas.getContext('2d', { alpha: false });
@@ -36,6 +44,10 @@ let particles = [];                    // debris, smoke
 let fadeAlpha = 0, fading = null;      // sleep fade
 let sleepPending = false;
 let running = true;
+let editor = null;
+let editorZoom = ZOOM;
+let playtestFromEditor = false;
+let interiorScene = null; // { id, world, returnPos, exteriorWorld }
 
 function boot() {
   const townB = generateTownBuildings();
@@ -69,13 +81,15 @@ function boot() {
     art.icons['animal_' + t] = c;
   }
 
-  world = buildWorld(art.trees, art.props, art.buildings);
+  world = createGameWorld(art.trees, art.props, art.buildings);
 
   chunks = new ChunkManager(world);
   input = new Input(canvas);
   cam = new Camera();
   audio = new AudioEngine();
   ui = new UI(art.icons, art.crops);
+  editor = new MapEditor({});
+  bindEditor();
 
   resize();
   window.addEventListener('resize', resize);
@@ -85,9 +99,202 @@ function boot() {
   requestAnimationFrame(loop);
 }
 
+/** Load edited official map if present; otherwise bake from buildWorld and seed storage.
+ *  buildWorld() is SEED GENERATION only — never called during normal New Game after a save exists. */
+function createGameWorld(treeLib, propLib, buildingLib) {
+  const saved = loadWorldDocument();
+  if (saved) {
+    const sizeOk = saved.meta?.mapW === MAP_W && saved.meta?.mapH === MAP_H;
+    if (!sizeOk) {
+      console.warn('[world] Saved map size mismatch — rebuilding official seed',
+        saved.meta?.mapW, 'x', saved.meta?.mapH, '→', MAP_W, 'x', MAP_H);
+    } else {
+      try {
+        const w = instantiateWorld(saved, treeLib, propLib, buildingLib);
+        ensureDefaultInteriors(w);
+        console.info('[world] Loaded official map from storage:', saved.meta?.name);
+        return w;
+      } catch (e) {
+        console.warn('[world] Failed to load saved map, rebuilding', e);
+      }
+    }
+  }
+  const w = buildWorld(treeLib, propLib, buildingLib);
+  ensureDefaultInteriors(w);
+  const spawn = [48 * TILE, 56 * TILE];
+  const doc = captureWorldDocument(w, { name: 'Official Starting Map', playerSpawn: spawn });
+  w.sourceDoc = doc;
+  w.editorMarkers = w.editorMarkers?.length ? w.editorMarkers : [
+    { type: 'playerSpawn', x: spawn[0], y: spawn[1] },
+    { type: 'vehicleDelivery', x: 134 * TILE, y: 72 * TILE },
+  ];
+  try { saveWorldDocument(doc, { backup: false }); } catch (_) { /* first-run quota */ }
+  return w;
+}
+
+function rebuildWorldFromDoc(doc) {
+  world = instantiateWorld(doc, art.trees, art.props, art.buildings);
+  chunks = new ChunkManager(world);
+  bindEditor();
+}
+
+function setEditorZoom(z) {
+  const minZ = editorMinZoom();
+  const maxZ = 8;
+  // snap to 0.05 steps so wheel feels smooth without float noise
+  editorZoom = Math.max(minZ, Math.min(maxZ, Math.round(+z * 20) / 20));
+  if (editor) editor.ctx.editorZoom = editorZoom;
+  resize();
+}
+
+/** Smallest zoom that still shows the full map (with a little margin). */
+function editorMinZoom() {
+  const pad = 0.92;
+  const zx = window.innerWidth / WORLD_W;
+  const zy = window.innerHeight / WORLD_H;
+  return Math.max(0.12, Math.min(zx, zy) * pad);
+}
+
+function enterEditor() {
+  audio.ensure();
+  ui.mode = 'editor';
+  editorZoom = 2;
+  resize();
+  if (!world.sourceDoc) {
+    world.sourceDoc = captureWorldDocument(world, { name: 'Official Starting Map' });
+  }
+  if (!world.editorMarkers?.length) {
+    world.editorMarkers = [
+      { type: 'playerSpawn', x: 48 * TILE, y: 56 * TILE },
+      { type: 'vehicleDelivery', x: 134 * TILE, y: 72 * TILE },
+    ];
+  }
+  ensureDefaultInteriors(world);
+  bindEditor();
+  editor.enter();
+}
+
+/** Seed linked farmhouse interior if the official map has none yet. */
+function ensureDefaultInteriors(w) {
+  w.interiors = w.interiors || {};
+  const fh = w.buildings.find((b) => b.key === 'farmhouse');
+  if (fh && !fh.interiorId) {
+    linkBuildingInterior(w, fh, w.interiors, { interiorId: 'farmhouse_int', name: 'Farmhouse Interior' });
+    rebuildBuildingInteract(w, fh);
+  }
+  if (!w.farmParcels?.length) {
+    w.farmParcels = [{
+      id: 'farm_core', name: 'Home Farm', kind: 'owned',
+      x: 32 * TILE, y: 30 * TILE, w: 40 * TILE, h: 40 * TILE,
+      unlocked: true,
+    }, {
+      id: 'farm_expand_e', name: 'East Field', kind: 'expandable',
+      x: 72 * TILE, y: 30 * TILE, w: 22 * TILE, h: 40 * TILE,
+      unlocked: false, cost: 500, unlockFlag: 'farmExpandE',
+    }];
+  }
+}
+
+function exitEditor() {
+  if (editor.dirty) editor.save(true);
+  weather?.clearPreview?.();
+  editor.exit();
+  editorZoom = ZOOM;
+  resize();
+  ui.mode = 'title';
+}
+
+function startPlaytest(x, y) {
+  playtestFromEditor = true;
+  weather?.clearPreview?.();
+  // Always capture the LIVE editor world so playtest matches what you see
+  // (even if Save was skipped). Persist so New Game / reload stay in sync.
+  const spawnMarker = world.editorMarkers?.find((m) => m.type === 'playerSpawn');
+  const doc = captureWorldDocument(world, {
+    name: world.sourceDoc?.meta?.name || 'Official Starting Map',
+    playerSpawn: spawnMarker
+      ? [spawnMarker.x, spawnMarker.y]
+      : world.sourceDoc?.meta?.playerSpawn ?? null,
+  });
+  try {
+    saveWorldDocument(doc);
+    world.sourceDoc = doc;
+    if (editor) editor.dirty = false;
+  } catch (_) { /* quota — still playtest from captured doc */ }
+  editor.exit();
+  editorZoom = ZOOM;
+  resize();
+  rebuildWorldFromDoc(doc);
+  startNewOrIdle();
+  player.x = x; player.y = y;
+  cam.follow(player.x, player.y, 1, true);
+  ui.mode = 'play';
+  state.toast('Playtest — Esc returns to editor');
+}
+
+function endPlaytest() {
+  playtestFromEditor = false;
+  enterEditor();
+  if (editor.playtestReturn) {
+    cam.x = editor.playtestReturn.camX;
+    cam.y = editor.playtestReturn.camY;
+  }
+}
+
+function resetOfficialMap() {
+  clearWorldDocument();
+  world = buildWorld(art.trees, art.props, art.buildings);
+  world.editorMarkers = [
+    { type: 'playerSpawn', x: 48 * TILE, y: 56 * TILE },
+    { type: 'vehicleDelivery', x: 134 * TILE, y: 72 * TILE },
+  ];
+  ensureDefaultInteriors(world);
+  const doc = captureWorldDocument(world, { name: 'Official Starting Map', playerSpawn: [48 * TILE, 56 * TILE] });
+  world.sourceDoc = doc;
+  try { saveWorldDocument(doc, { backup: false }); } catch (_) {}
+  chunks = new ChunkManager(world);
+  startNewOrIdle();
+  bindEditor();
+  editor.history.clear();
+  editor.dirty = false;
+  editor.toast('Reset to default official map');
+  cam.x = 40 * TILE; cam.y = 40 * TILE;
+}
+
+function bindEditor() {
+  editor.bind({
+    art, world, chunks, input, cam, audio, ui, state, weather,
+    uiCtx, uiCanvas: canvas, worldCtx,
+    editorZoom, setEditorZoom, startPlaytest, exitEditor, resetOfficialMap,
+    loadEditorMap, newBlankMap,
+  });
+}
+
+function loadEditorMap(doc, { persist = true } = {}) {
+  rebuildWorldFromDoc(doc);
+  if (persist) {
+    try { saveWorldDocument(doc); } catch (_) {}
+  }
+  startNewOrIdle();
+  bindEditor();
+  editor.enter();
+  ui.mode = 'editor';
+}
+
+function newBlankMap() {
+  const base = createEmptyWorld();
+  base.editorMarkers = [{ type: 'playerSpawn', x: 40 * TILE, y: 40 * TILE }];
+  const doc = captureWorldDocument(base, { name: 'New Map', playerSpawn: [40 * TILE, 40 * TILE] });
+  // Do not overwrite the official map until the user explicitly Saves
+  loadEditorMap(doc, { persist: false });
+  editor.dirty = true;
+  editor.toast('Blank map ready — Save / Save As to keep');
+}
+
 function startNewOrIdle() {
   state = new GameState(world, chunks, audio);
   player = new Player(world, state, audio);
+  applyPlayerSpawn(player);
   animals = new AnimalSystem(world, state, audio);
   animals.populateInitial();
   crafting = new Crafting(world, state, audio);
@@ -103,6 +310,15 @@ function startNewOrIdle() {
   player.particles = particles;
   town.playerRef = player;
   cam.follow(player.x, player.y, 1, true);
+}
+
+function applyPlayerSpawn(p) {
+  const sp = world.editorMarkers?.find((m) => m.type === 'playerSpawn')
+    || (world.sourceDoc?.meta?.playerSpawn && {
+      x: world.sourceDoc.meta.playerSpawn[0],
+      y: world.sourceDoc.meta.playerSpawn[1],
+    });
+  if (sp) { p.x = sp.x; p.y = sp.y; }
 }
 
 function continueGame() {
@@ -137,11 +353,12 @@ function continueGame() {
 }
 
 function resize() {
-  // Art view size; CSS scales world canvas by exact integer ZOOM (pixelated).
-  const vw = Math.max(1, Math.floor(window.innerWidth / ZOOM));
-  const vh = Math.max(1, Math.floor(window.innerHeight / ZOOM));
-  const dw = vw * ZOOM;
-  const dh = vh * ZOOM;
+  const z = (ui?.mode === 'editor') ? editorZoom : ZOOM;
+  // world art buffer = visible world pixels; style size = CSS upscale
+  const vw = Math.max(1, Math.round(window.innerWidth / z));
+  const vh = Math.max(1, Math.round(window.innerHeight / z));
+  const dw = Math.max(1, Math.round(vw * z));
+  const dh = Math.max(1, Math.round(vh * z));
 
   worldCanvas.width = vw;
   worldCanvas.height = vh;
@@ -153,7 +370,7 @@ function resize() {
   canvas.style.width = dw + 'px';
   canvas.style.height = dh + 'px';
 
-  cam.resize(dw, dh);
+  cam.resize(dw, dh, z);
   worldCtx.imageSmoothingEnabled = false;
   uiCtx.imageSmoothingEnabled = false;
 }
@@ -181,6 +398,12 @@ function update(dt) {
     if (input.hit('Enter')) { audio.ensure(); ui.mode = 'play'; }
     return;
   }
+
+  if (ui.mode === 'editor') {
+    editor.update(dt);
+    return;
+  }
+
   // gentle first-morning direction for brand-new farms
   if (!state.introDone && ui.mode === 'play') {
     state.introDone = true;
@@ -191,6 +414,7 @@ function update(dt) {
   }
   if (input.hit('Escape')) {
     audio.ensure();
+    if (playtestFromEditor) { endPlaytest(); return; }
     ui.mode = ui.mode === 'play' ? 'menu' : 'play';
     audio.play('open');
   }
@@ -263,8 +487,10 @@ function update(dt) {
   }
   state.playerPos = player;
 
-  animals.update(dt, cam.rect(), player);
-  town.update(dt, cam.rect(), vehicles.driving);
+  if (!interiorScene) {
+    animals.update(dt, cam.rect(), player);
+    town.update(dt, cam.rect(), vehicles.driving);
+  }
   weather.update(dt, cam.rect());
   updateParticles(dt);
 
@@ -284,11 +510,80 @@ function update(dt) {
   const zone = world.zone[pty * MAP_W + ptx];
   // smooth water proximity from the scalar field (0 far away → 1 at the shore/in water)
   const wv = fieldAt(world.waterF, player.x, player.y);
-  const waterProx = wv > 0.2 ? 1
+  let waterProx = wv > 0.2 ? 1
     : wv > -0.6 ? 0.55 + wv * 0.4
     : wv > -1.8 ? Math.max(0, (wv + 1.8) / 1.2) * 0.35
     : 0;
-  const amb = weather.ambience(waterProx, zone === ZONE.FOREST, state.hour);
+  let inForest = zone === ZONE.FOREST;
+  let inTown = zone === ZONE.TOWN || zone === ZONE.VILLAGE;
+  let ambGain = 1;
+  let inHabitat = false;
+  let inFishing = false;
+  let inWeatherZone = false;
+  for (const z of world.editorZones || []) {
+    const kind = z.kind === 'specialZone' ? (z.zoneKind || z.zoneId || z.kind) : z.kind;
+    const isAmb = kind === 'ambience' || z.mode;
+    const isSpecial = ['fishing', 'forest', 'town', 'habitat', 'restricted', 'weather'].includes(kind)
+      || kind === 'specialZone';
+    if (!isAmb && !isSpecial && kind !== 'ambience') continue;
+    let inside = false;
+    if (z.r != null && !(z.w > 0)) {
+      inside = Math.hypot(player.x - z.x, player.y - z.y) < (z.r || 10) * TILE;
+    } else if (z.w > 0 && z.h > 0) {
+      const zx = z.x ?? 0, zy = z.y ?? 0;
+      inside = player.x >= zx && player.y >= zy && player.x < zx + z.w && player.y < zy + z.h;
+    }
+    if (!inside) continue;
+    const g = z.gain != null ? z.gain : 1;
+    if (z.mode === 'water' || kind === 'fishing' || z.zoneKind === 'fishing') {
+      waterProx = Math.max(waterProx, 0.85 * g);
+      inFishing = true;
+    }
+    if (z.mode === 'forest' || kind === 'forest') inForest = true;
+    if (z.mode === 'town' || kind === 'town') inTown = true;
+    if (kind === 'habitat') inHabitat = true;
+    if (kind === 'weather') {
+      const wk = z.weather || z.mode || 'fog';
+      if (weather?.setLocal) weather.setLocal(wk);
+      inWeatherZone = true;
+    }
+    if (kind === 'ambience' || z.mode) ambGain = Math.max(ambGain, g);
+  }
+  if (!inWeatherZone && weather?.clearLocal) weather.clearLocal();
+  player._inFishingZone = inFishing;
+  player._inHabitat = inHabitat;
+  if (inHabitat) {
+    if (!player._habitatToast || player._habitatToast < 0) {
+      state.toast('Wildlife habitat');
+      player._habitatToast = 4;
+    }
+  }
+  if (player._habitatToast != null) player._habitatToast -= dt;
+  // Restricted parcels + special zones — soft toast
+  {
+    const p = parcelAt(world.farmParcels, player.x, player.y);
+    const sz = inSpecialZone(world, player.x, player.y, 'restricted');
+    if ((p && p.kind === 'restricted') || sz) {
+      if (!player._restrictToast || player._restrictToast < 0) {
+        state.toast('Restricted area');
+        player._restrictToast = 2.5;
+      }
+    }
+    if (player._restrictToast != null) player._restrictToast -= dt;
+  }
+  if (player._fishCd > 0) player._fishCd -= dt;
+  if (interiorScene) {
+    waterProx *= 0.15;
+    inForest = false;
+    inTown = false;
+  }
+  const amb = weather.ambience(waterProx, inForest, state.hour);
+  if (inTown) {
+    amb.birds *= 0.35;
+    amb.wind *= 0.7;
+  }
+  amb.wind *= ambGain;
+  amb.water *= ambGain;
   amb.engine = vehicles.driving ? Math.abs(vehicles.driving.vel) / VEHICLES[vehicles.driving.model].maxSpeed : 0;
   audio.updateAmbience(amb, dt);
 
@@ -298,7 +593,7 @@ function update(dt) {
 
   const followSp = vehicles.driving ? dt * 2 : dt;
   cam.follow(player.x, player.y, followSp);
-  chunks.update(cam.rect());
+  if (!interiorScene) chunks.update(cam.rect());
 }
 
 function updateParticles(dt) {
@@ -313,11 +608,77 @@ function updateParticles(dt) {
   player.particles = particles;
 }
 
+function enterInterior(z) {
+  const building = world.buildings.find((b) => b.id === z.buildingId);
+  const iid = z.interiorId || building?.interiorId;
+  if (!iid) { state.toast('Door is locked (no interior linked).'); return; }
+  const doc = world.interiors?.[iid] || world.sourceDoc?.interiors?.[iid];
+  if (!doc) { state.toast(`Missing interior "${iid}"`); return; }
+  const iw = instantiateInterior(doc, art.props);
+  // Authored interact markers inside the interior (bed, shop counter, etc.)
+  for (const m of iw.markers || []) {
+    if (m.type === 'interact' && m.interact) {
+      iw.interactZones.push({
+        kind: m.interact, label: m.label || m.interact,
+        shopId: m.shopId || null,
+        x: m.x - 10, y: m.y - 8, w: 20, h: 18,
+      });
+    }
+  }
+  // Migrate older interiors that lack a bed interact marker
+  if (!(iw.markers || []).some((m) => m.type === 'interact' && m.interact === 'sleep')
+      && !iw.interactZones.some((z) => z.kind === 'sleep')) {
+    const bed = { id: 'bed', type: 'interact', interact: 'sleep', label: 'Bed', x: 6 * TILE + 8, y: 4 * TILE + 8 };
+    iw.markers.push(bed);
+    iw.interactZones.push({ kind: 'sleep', label: 'Bed', x: bed.x - 10, y: bed.y - 8, w: 20, h: 18 });
+  }
+  interiorScene = {
+    id: iid,
+    world: iw,
+    returnPos: { x: player.x, y: player.y },
+    exteriorWorld: world,
+  };
+  player.world = iw;
+  const entryId = z.entryMarker || building?.entryMarker || 'entry';
+  const entry = findMarker(iw.markers, entryId);
+  if (entry) { player.x = entry.x; player.y = entry.y; }
+  else { player.x = (iw.w * TILE) / 2; player.y = (iw.h * TILE) / 2; }
+  cam.follow(player.x, player.y, 1, true);
+  audio.play('open');
+  state.toast(iw.name || 'Inside');
+}
+
+function exitInterior(z) {
+  if (!interiorScene) return;
+  const ext = interiorScene.exteriorWorld;
+  const destId = z.destMarker;
+  player.world = ext;
+  // world module var stays exterior; only player.world swapped during interior
+  const m = (ext.editorMarkers || []).find((x) => x.id === destId);
+  if (m) {
+    player.x = m.x; player.y = m.y;
+  } else if (interiorScene.returnPos) {
+    player.x = interiorScene.returnPos.x;
+    player.y = interiorScene.returnPos.y + 18;
+  }
+  if (z.facing != null) player.dir = z.facing;
+  interiorScene = null;
+  cam.follow(player.x, player.y, 1, true);
+  audio.play('open');
+  state.toast('Outside');
+}
+
 function interact() {
-  // interact zones (doors)
-  for (const z of world.interactZones) {
+  const zones = interiorScene ? interiorScene.world.interactZones : world.interactZones;
+  for (const z of zones) {
     if (player.x > z.x && player.x < z.x + z.w && player.y > z.y - 8 && player.y < z.y + z.h + 8) {
       switch (z.kind) {
+        case 'enter':
+          enterInterior(z);
+          return;
+        case 'exit':
+          exitInterior(z);
+          return;
         case 'sleep':
           fading = { t: 0 };
           sleepPending = true;
@@ -326,6 +687,7 @@ function interact() {
         case 'shop':
           ui.mode = 'shop';
           ui.shopTab = 'buy';
+          ui.shopId = z.shopId || 'general';
           audio.play('open');
           return;
         case 'dealer':
@@ -349,7 +711,10 @@ function interact() {
       }
     }
   }
-  // placed stations (workbench opens crafting, furnace opens smelting)
+  if (interiorScene) {
+    // bed / sleep marker inside
+    return;
+  }
   const { tx: ftx, ty: fty } = player.facingTile();
   const stHere = crafting.stationAt(ftx, fty) || crafting.stationAt(player.tileX, player.tileY);
   if (stHere) {
@@ -357,10 +722,10 @@ function interact() {
     else { ui.mode = 'furnace'; ui.furnaceRef = stHere.prop.furnace; audio.play('open'); }
     return;
   }
-  // owned car nearby: hop in
   const car = vehicles.carNear(player.x, player.y);
   if (car) { vehicles.enter(car); return; }
-  // animals: lead attach/detach, or a friendly pat
+  // Prefer fishing before gather/animals when in a fishing zone near water
+  if (tryFish()) return;
   const a = animals.animalNear(player.x, player.y);
   if (a) {
     if (a.led) { animals.detachLead(); state.toast('You unclip the lead.'); return; }
@@ -373,8 +738,62 @@ function interact() {
     if (snd) audio.play(snd);
     return;
   }
-  // hand-gather branches and grass
   if (player.tryGather()) return;
+  // Expandable farm parcel unlock
+  tryUnlockNearbyParcel();
+}
+
+function tryFish() {
+  const inFish = player._inFishingZone
+    || !!inSpecialZone(world, player.x, player.y, 'fishing');
+  if (!inFish) return false;
+  const wv = fieldAt(world.waterF, player.x, player.y);
+  if (wv < -0.4) {
+    state.toast('Find deeper water to fish');
+    audio.play('error');
+    return true;
+  }
+  if ((player._fishCd || 0) > 0) {
+    state.toast('Wait a moment…');
+    return true;
+  }
+  if (!state.addItem('fish', 1)) {
+    state.toast('Inventory full');
+    audio.play('error');
+    return true;
+  }
+  player._fishCd = 4;
+  state.toast('Caught a river fish!');
+  audio.play('coin');
+  return true;
+}
+
+function tryUnlockNearbyParcel() {
+  const parcels = world.farmParcels || [];
+  for (const p of parcels) {
+    if (p.kind !== 'expandable' || p.unlocked) continue;
+    const cx = p.x + p.w / 2, cy = p.y + p.h / 2;
+    if (Math.hypot(player.x - cx, player.y - cy) > Math.max(p.w, p.h) * 0.6 + 24) continue;
+    const cost = p.cost || 0;
+    if (cost && state.money < cost) {
+      state.toast(`Need $${cost} to unlock ${p.name || 'parcel'}`);
+      audio.play('error');
+      return;
+    }
+    if (unlockParcel(world, state, p.id)) {
+      state.toast(`Unlocked ${p.name || 'farm parcel'}${cost ? ` (−$${cost})` : ''}`);
+      audio.play('coin');
+      chunks.markDirtyRegion?.(
+        Math.floor(p.x / TILE), Math.floor(p.y / TILE),
+        Math.ceil((p.x + p.w) / TILE), Math.ceil((p.y + p.h) / TILE)
+      );
+      // fallback dirty
+      for (let ty = Math.floor(p.y / TILE); ty < Math.ceil((p.y + p.h) / TILE); ty++)
+        for (let tx = Math.floor(p.x / TILE); tx < Math.ceil((p.x + p.w) / TILE); tx++)
+          chunks.markDirtyTile(tx, ty);
+    }
+    return;
+  }
 }
 
 // ============================================================== rendering
@@ -403,6 +822,9 @@ function render(time) {
 
   beginWorldPass();
 
+  if (interiorScene) {
+    renderInterior(interiorScene.world, time);
+  } else {
   // 1. ground chunks
   chunks.ensureVisible(view);
   const cx0 = Math.max(0, Math.floor(view.x / CHUNK_PX));
@@ -432,13 +854,19 @@ function render(time) {
   }
 
   // 5. flat props (sway near water)
-  for (const o of flat) {
-    const sway = o.kind === 'reeds' ? Math.sin(time * 1.6 + o.x * 0.13) * 0.9 : o.kind === 'lilypad' ? Math.sin(time * 0.9 + o.x * 0.31) * 0.6 : 0;
-    ctx.drawImage(o.spec.canvas, Math.round(o.x - o.spec.w / 2 + sway), Math.round(o.y - o.spec.h / 2));
+  const hide = (ui.mode === 'editor' && editor.showLayers) ? editor.hideLayers : null;
+  if (!hide?.props) {
+    for (const o of flat) {
+      const sway = o.kind === 'reeds' ? Math.sin(time * 1.6 + o.x * 0.13) * 0.9 : o.kind === 'lilypad' ? Math.sin(time * 0.9 + o.x * 0.31) * 0.6 : 0;
+      ctx.drawImage(o.spec.canvas, Math.round(o.x - o.spec.w / 2 + sway), Math.round(o.y - o.spec.h / 2));
+    }
   }
 
   // 6. mid entities y-sorted (props, fences, buildings, animals, NPCs, cars, player)
-  const ents = mid;
+  const ents = hide?.props ? mid.filter((o) => o.type !== 'prop') : mid;
+  if (hide?.buildings) {
+    for (let i = ents.length - 1; i >= 0; i--) if (ents[i].type === 'building') ents.splice(i, 1);
+  }
   for (const a of animals.animals)
     if (a.x > view.x - 32 && a.x < view.x + view.w + 32 && a.y > view.y - 32 && a.y < view.y + view.h + 32)
       ents.push(a);
@@ -462,7 +890,7 @@ function render(time) {
       c.entKind = 'car';
       ents.push(c);
     }
-  if (!vehicles.driving) ents.push(player);
+  if (ui.mode !== 'editor' && !vehicles.driving) ents.push(player);
   ents.sort((a, b) => (a.y + (a.type === 'building' ? a.spec.h : 0)) - (b.y + (b.type === 'building' ? b.spec.h : 0)));
   rebuildFenceIndex();
   for (const o of ents) {
@@ -503,23 +931,25 @@ function render(time) {
   }
 
   // 7. tree canopies above everything that walks
-  canopies.sort((a, b) => a.y - b.y);
-  for (const t of canopies) {
-    let alpha = 1;
-    const dx = player.x - t.x, dy = player.y - t.y;
-    if (dx * dx + dy * dy < (t.spec.w / 2) * (t.spec.w / 2)) alpha = 0.55;
-    ctx.globalAlpha = alpha;
-    let ox = 0;
-    if (t.shakeT > 0) { t.shakeT -= 1 / 60; ox = Math.sin(t.shakeT * 42) * 1.6; }
-    if (t.mirror) {
-      ctx.save();
-      ctx.scale(-1, 1);
-      ctx.drawImage(t.spec.canvas, Math.round(-t.x - t.spec.w / 2 + ox), Math.round(t.y - t.spec.h / 2));
-      ctx.restore();
-    } else {
-      ctx.drawImage(t.spec.canvas, Math.round(t.x - t.spec.w / 2 + ox), Math.round(t.y - t.spec.h / 2));
+  if (!hide?.canopies) {
+    canopies.sort((a, b) => a.y - b.y);
+    for (const t of canopies) {
+      let alpha = 1;
+      const dx = player.x - t.x, dy = player.y - t.y;
+      if (dx * dx + dy * dy < (t.spec.w / 2) * (t.spec.w / 2)) alpha = 0.55;
+      ctx.globalAlpha = alpha;
+      let ox = 0;
+      if (t.shakeT > 0) { t.shakeT -= 1 / 60; ox = Math.sin(t.shakeT * 42) * 1.6; }
+      if (t.mirror) {
+        ctx.save();
+        ctx.scale(-1, 1);
+        ctx.drawImage(t.spec.canvas, Math.round(-t.x - t.spec.w / 2 + ox), Math.round(t.y - t.spec.h / 2));
+        ctx.restore();
+      } else {
+        ctx.drawImage(t.spec.canvas, Math.round(t.x - t.spec.w / 2 + ox), Math.round(t.y - t.spec.h / 2));
+      }
+      ctx.globalAlpha = 1;
     }
-    ctx.globalAlpha = 1;
   }
 
   // 8. weather particles
@@ -527,6 +957,9 @@ function render(time) {
 
   // 9. lighting (multiply tint + additive night lights)
   renderLighting(view, time);
+  } // end outdoor branch
+
+  if (ui.mode === 'editor') editor.renderWorldOverlays(view);
 
   beginUIPass();
 
@@ -538,6 +971,10 @@ function render(time) {
   }
 
   // 11. UI
+  if (ui.mode === 'editor') {
+    editor.renderUI();
+    return;
+  }
   renderHUD(time);
   if (ui.mode === 'inventory') renderInventory();
   else if (ui.mode === 'shop') renderShop();
@@ -545,6 +982,49 @@ function render(time) {
   else if (ui.mode === 'furnace') renderFurnace();
   else if (ui.mode === 'dealer') renderDealer();
   else if (ui.mode === 'menu') renderMenu();
+}
+
+function renderInterior(iw, time) {
+  const FLOOR = ['#c4a574', '#9a9590', '#8b4a4a', '#b8b0a0', '#8a7a60'];
+  const WALL = '#5a4a3a';
+  for (let ty = 0; ty < iw.h; ty++) {
+    for (let tx = 0; tx < iw.w; tx++) {
+      const i = ty * iw.w + tx;
+      if (iw.solid[i]) {
+        ctx.fillStyle = WALL;
+        ctx.fillRect(tx * TILE, ty * TILE, TILE, TILE);
+        ctx.fillStyle = '#3a3028';
+        ctx.fillRect(tx * TILE, ty * TILE, TILE, 3);
+      } else {
+        ctx.fillStyle = FLOOR[iw.ground[i] || 0] || FLOOR[0];
+        ctx.fillRect(tx * TILE, ty * TILE, TILE, TILE);
+        if (((tx + ty) & 1) === 0) {
+          ctx.fillStyle = 'rgba(0,0,0,0.04)';
+          ctx.fillRect(tx * TILE, ty * TILE, TILE, TILE);
+        }
+      }
+    }
+  }
+  const ents = [...iw.props];
+  if (!vehicles.driving) ents.push(player);
+  ents.sort((a, b) => a.y - b.y);
+  for (const o of ents) {
+    if (o === player) renderPlayer(time);
+    else if (o.missing) {
+      ctx.fillStyle = 'rgba(220,40,40,0.85)';
+      ctx.fillRect(o.x - 8, o.y - 8, 16, 16);
+      ctx.fillStyle = '#fff';
+      ctx.font = '8px monospace';
+      ctx.fillText('?', o.x - 3, o.y + 3);
+    } else if (o.spec?.canvas) {
+      ctx.drawImage(o.spec.canvas, Math.round(o.x - o.spec.w / 2), Math.round(o.y - o.spec.h / 2));
+    }
+  }
+  // door highlight
+  for (const z of iw.interactZones || []) {
+    ctx.strokeStyle = 'rgba(255,220,120,0.5)';
+    ctx.strokeRect(z.x, z.y, z.w, z.h);
+  }
 }
 
 function renderWater(view, time) {
@@ -1050,7 +1530,7 @@ function renderShop() {
   const listY = py + 100;
   if (ui.shopTab === 'buy') {
     let y = listY;
-    for (const entry of SHOP_STOCK) {
+    for (const entry of shopStockFor(ui.shopId)) {
       let name, price, icon, canBuy = true, note = '';
       if (entry.kind === 'seed') {
         const c = CROPS[entry.id];
@@ -1390,10 +1870,14 @@ function renderDealer() {
     if (ui.button(ctx, m, px + pw - 210, y, 168, 32, 'Tow to lot (150g)', 12)) {
       if (state.money >= 150) {
         state.money -= 150;
-        const lot = world.parkingRects[1];
+        const dest = deliveryLot(world);
         vehicles.cars.forEach((c, i) => {
-          c.x = (lot.x0 + 2.5 + i * 2.5) * TILE;
-          c.y = ((lot.y0 + lot.y1) / 2) * TILE;
+          if (dest.lot) {
+            c.x = (dest.lot.x0 + 2.5 + i * 2.5) * TILE;
+            c.y = ((dest.lot.y0 + dest.lot.y1) / 2) * TILE;
+          } else {
+            c.x = dest.x + i * 40; c.y = dest.y;
+          }
           c.ang = 0; c.vel = 0;
         });
         state.toast('Your vehicles were towed to the lot.');
@@ -1462,20 +1946,28 @@ function renderTitle() {
   ui.textShadow(ctx, 'a countryside farming tale', W / 2, H * 0.26 + 78, 18, [200, 190, 160], 'center', false);
 
   const bw = 280, bx = (W - bw) / 2;
-  let by = H * 0.52;
+  let by = H * 0.48;
   if (ui.button(ctx, m, bx, by, bw, 48, 'New Game', 16)) {
     audio.ensure();
     GameState.clearSave();
+    // reload latest official map + spawn
+    const doc = loadWorldDocument();
+    if (doc) rebuildWorldFromDoc(doc);
+    startNewOrIdle();
     ui.mode = 'play';
     audio.play('chime');
   }
-  by += 62;
+  by += 56;
   if (GameState.hasSave()) {
     if (ui.button(ctx, m, bx, by, bw, 48, 'Continue', 16)) {
       audio.ensure();
       if (continueGame()) { ui.mode = 'play'; audio.play('chime'); }
     }
-    by += 62;
+    by += 56;
+  }
+  if (ui.button(ctx, m, bx, by, bw, 48, 'Map Editor', 16)) {
+    enterEditor();
+    audio.play('open');
   }
   ui.text(ctx, 'WASD to move · Space to use tools · F to interact', W / 2, H - 60, 13, [190, 182, 156], 'center');
 }
@@ -1488,8 +1980,16 @@ window.__av = {
   get state() { return state; }, get world() { return world; }, get cam() { return cam; },
   get crafting() { return crafting; }, get vehicles() { return vehicles; },
   get town() { return town; }, get animals() { return animals; }, get player() { return player; },
-  get ui() { return ui; }, get art() { return art; },
+  get ui() { return ui; }, get art() { return art; }, get editor() { return editor; },
+  get weather() { return weather; },
+  get interior() { return interiorScene; },
   give(id, n = 1) { state.addItem(id, n); },
   hour(h) { state.timeMin = h * 60; },
-  weather(k) { weather.kind = k; weather.rainLevel = k === 'rain' ? 0.5 : k === 'storm' ? 1 : 0; },
+  setWeather(k) {
+    if (weather?.setPreview) weather.setPreview(k);
+    else { weather.kind = k; weather.rainLevel = k === 'rain' ? 0.5 : k === 'storm' ? 1 : 0; }
+  },
+  enterInterior, exitInterior, interact,
+  enterEditor, exitEditor, saveWorld: () => editor?.save(),
+  listBackups: listWorldBackups, loadBackup: loadWorldBackup,
 };

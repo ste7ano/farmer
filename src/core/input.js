@@ -4,7 +4,7 @@ export class Input {
   constructor(canvas) {
     this.keys = new Set();
     this.pressed = new Set();
-    this.mouse = { x: 0, y: 0, down: false, clicked: false, wheel: 0 };
+    this.mouse = { x: 0, y: 0, down: false, clicked: false, wheel: 0, middle: false };
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this.keys.add(e.code);
@@ -18,8 +18,12 @@ export class Input {
     });
     canvas.addEventListener('mousedown', (e) => {
       if (e.button === 0) { this.mouse.down = true; this.mouse.clicked = true; }
+      if (e.button === 1) { this.mouse.middle = true; e.preventDefault(); }
     });
-    window.addEventListener('mouseup', () => { this.mouse.down = false; });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.mouse.down = false;
+      if (e.button === 1) this.mouse.middle = false;
+    });
     canvas.addEventListener('wheel', (e) => {
       this.mouse.wheel += Math.sign(e.deltaY);
       e.preventDefault();

@@ -7,6 +7,7 @@ import { TILE, MAP_W, MAP_H, GROUND, ZONE } from './map.js';
 import { hash2, fbm2 } from '../core/rng.js';
 import { PAL, SHADOW_DX, SHADOW_DY } from '../art/palette.js';
 import { makeCanvas } from '../gfx/px.js';
+import { autotileBlend } from './autotile.js';
 
 export const CHUNK_T = 28;                 // tiles per chunk side
 export const CHUNK_PX = CHUNK_T * TILE;    // 448 px
@@ -116,34 +117,68 @@ export class ChunkManager {
     ctx.restore();
   }
 
-  // dashes along street centerlines, crosswalk bars, parking stall lines
+  // dashes along street centerlines, crosswalk bars, parking stall lines, stop lines
   paintMarkings(ctx, pox, poy) {
     const w = this.world;
     const inChunk = (x, y, m = 24) => x > pox - m && x < pox + CHUNK_PX + m && y > poy - m && y < poy + CHUNK_PX + m;
-    ctx.fillStyle = `rgba(${PAL.marking[0]},${PAL.marking[1]},${PAL.marking[2]},0.66)`;
-    for (const st of w.streets) {
-      const [a, b] = [st.pts[0], st.pts[st.pts.length - 1]];
-      const x0 = a[0] * TILE, y0 = a[1] * TILE, x1 = b[0] * TILE, y1 = b[1] * TILE;
-      const len = Math.hypot(x1 - x0, y1 - y0);
-      const ux = (x1 - x0) / len, uy = (y1 - y0) / len;
-      for (let t = 8; t < len - 8; t += 26) {
-        const mx = x0 + ux * t, my = y0 + uy * t;
-        if (!inChunk(mx, my)) continue;
-        // skip dashes near intersections (crosswalk zones)
-        let nearX = false;
-        for (const cw of w.crosswalks)
-          if (Math.hypot(mx - cw.x * TILE, my - cw.y * TILE) < 34) { nearX = true; break; }
-        if (nearX) continue;
-        if (st.axis === 'h') ctx.fillRect(Math.round(mx), Math.round(my) - 1, 10, 1);
-        else ctx.fillRect(Math.round(mx) - 1, Math.round(my), 1, 10);
+    for (const st of w.streets || []) {
+      if (!st.pts?.length) continue;
+      const style = st.style || {};
+      const wantMarks = style.markings !== false;
+      const wantEdge = style.curb || style.sidewalk;
+      // walk full polyline segments (not just first→last)
+      for (let si = 0; si < st.pts.length - 1; si++) {
+        const a = st.pts[si], b = st.pts[si + 1];
+        const x0 = a[0] * TILE, y0 = a[1] * TILE, x1 = b[0] * TILE, y1 = b[1] * TILE;
+        const len = Math.hypot(x1 - x0, y1 - y0) || 1;
+        const ux = (x1 - x0) / len, uy = (y1 - y0) / len;
+        const px = -uy, py = ux; // perpendicular
+        const halfW = ((style.width || st.w || 2) * TILE) * 0.55;
+
+        if (wantEdge) {
+          ctx.fillStyle = `rgba(${PAL.curb[0]},${PAL.curb[1]},${PAL.curb[2]},0.55)`;
+          for (const side of [-1, 1]) {
+            const ex0 = x0 + px * halfW * side, ey0 = y0 + py * halfW * side;
+            const ex1 = x1 + px * halfW * side, ey1 = y1 + py * halfW * side;
+            // dashed edge line
+            for (let t = 0; t < len; t += 6) {
+              const mx = ex0 + ux * t, my = ey0 + uy * t;
+              if (!inChunk(mx, my)) continue;
+              ctx.fillRect(Math.round(mx) - 1, Math.round(my) - 1, 2, 2);
+            }
+          }
+        }
+
+        if (wantMarks) {
+          ctx.fillStyle = `rgba(${PAL.marking[0]},${PAL.marking[1]},${PAL.marking[2]},0.66)`;
+          for (let t = 8; t < len - 8; t += 26) {
+            const mx = x0 + ux * t, my = y0 + uy * t;
+            if (!inChunk(mx, my)) continue;
+            let nearX = false;
+            for (const cw of w.crosswalks || [])
+              if (Math.hypot(mx - cw.x * TILE, my - cw.y * TILE) < 34) { nearX = true; break; }
+            if (nearX) continue;
+            if (Math.abs(ux) > Math.abs(uy)) ctx.fillRect(Math.round(mx), Math.round(my) - 1, 10, 1);
+            else ctx.fillRect(Math.round(mx) - 1, Math.round(my), 1, 10);
+          }
+          // stop line near segment end (approaching junction / end)
+          if (si === st.pts.length - 2 || len > 40) {
+            const sx = x1 - ux * 14, sy = y1 - uy * 14;
+            if (inChunk(sx, sy)) {
+              ctx.fillStyle = `rgba(${PAL.marking[0]},${PAL.marking[1]},${PAL.marking[2]},0.8)`;
+              for (let k = -halfW * 0.7; k <= halfW * 0.7; k += 2) {
+                ctx.fillRect(Math.round(sx + px * k) - 1, Math.round(sy + py * k) - 1, 2, 2);
+              }
+            }
+          }
+        }
       }
     }
     // crosswalks: bars across the road
     ctx.fillStyle = `rgba(${PAL.marking[0]},${PAL.marking[1]},${PAL.marking[2]},0.72)`;
-    for (const cw of w.crosswalks) {
+    for (const cw of w.crosswalks || []) {
       const cx = cw.x * TILE, cy = cw.y * TILE;
       if (!inChunk(cx, cy, 48)) continue;
-      // bars laid perpendicular to walking direction
       for (let i = -3; i <= 3; i++) {
         if (cw.axis === 'v') ctx.fillRect(Math.round(cx + i * 5) - 1, Math.round(cy - 17), 3, 8);
         else ctx.fillRect(Math.round(cx - 17), Math.round(cy + i * 5) - 1, 8, 3);
@@ -155,7 +190,7 @@ export class ChunkManager {
     }
     // parking stalls
     ctx.fillStyle = `rgba(${PAL.marking[0]},${PAL.marking[1]},${PAL.marking[2]},0.5)`;
-    for (const r of w.parkingRects) {
+    for (const r of w.parkingRects || []) {
       const x0 = r.x0 * TILE, y0 = r.y0 * TILE, x1 = r.x1 * TILE, y1 = r.y1 * TILE;
       if (!inChunk((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0))) continue;
       for (let x = x0 + 8; x < x1; x += 30) ctx.fillRect(x, y0 + 4, 1, Math.min(26, y1 - y0 - 8));
@@ -289,9 +324,12 @@ export class ChunkManager {
           // gentle horizontal current streaks
           if (h2v < 0.045 && wv > 0.3) col = PAL.waterMid;
           r = col[0]; gc = col[1]; b = col[2];
-        } else if (wv > 0.02 && h < 0.55) {
-          // ---- shore outline
-          r = PAL.shoreOutline[0]; gc = PAL.shoreOutline[1]; b = PAL.shoreOutline[2];
+        } else if (wv > 0.02) {
+          // soft wet-grass → water blend (no hard dark shore contour)
+          const t = (wv - 0.02) / 0.08;
+          const gp = grassPixel(wx, wy, mt, grazed, fv, h, h2v);
+          const c2 = mixc(gp, PAL.waterRim, 0.25 + t * 0.55);
+          r = c2[0]; gc = c2[1]; b = c2[2];
         } else if (soil) {
           // ---- tilled / watered farm soil with rounded edges + furrows
           const inX = (fx > 0.14 || nW) && (fx < 0.86 || nE);
@@ -337,7 +375,11 @@ export class ChunkManager {
           // ---- dirt path/road: light sandy body, soft tonal patches, worn ruts
           const rv = rL + (rR - rL) * fx;
           let col = PAL.pathLight;
-          if (pv < 0.44) col = PAL.pathFringe;                         // outer rim
+          // soft edge: gently cool toward dry grass instead of a dark contour ring
+          if (pv < 0.48) {
+            const edgeT = (0.48 - pv) / 0.14;
+            col = mixc(col, PAL.grassDry, edgeT * 0.35);
+          }
           // smooth low-frequency tone drift (no grid-aligned patches)
           const patch = fbm2(wx * 0.055, wy * 0.055, 2, 340);
           if (patch < 0.42) col = mixc(col, PAL.pathMid, 0.30 + (0.42 - patch) * 1.1);
@@ -353,10 +395,23 @@ export class ChunkManager {
           // ---- fringe: trampled dry grass, dithered encroachment
           const t = (pv - 0.22) / 0.12;
           const gp = grassPixel(wx, wy, mt, grazed, fv, h, h2v);
-          const c2 = h2v < t * 0.85 ? mixc(gp, PAL.pathFringe, 0.75) : mixc(gp, PAL.grassDry, t * 0.55);
+          const c2 = h2v < t * 0.85 ? mixc(gp, PAL.pathLight, 0.45) : mixc(gp, PAL.grassDry, t * 0.45);
           r = c2[0]; gc = c2[1]; b = c2[2];
         } else {
           [r, gc, b] = grassPixel(wx, wy, mt, grazed, fv, h, h2v);
+        }
+
+        // Soft auto-tile edge hint (kept subtle — no sticker contours)
+        if (w.tileMask && (g === GROUND.PATH || g === GROUND.WATER || g === GROUND.TILLED
+            || g === GROUND.ROWS || g === GROUND.ROAD || g === GROUND.WALK)) {
+          const m = w.tileMask[gi] ?? 15;
+          const blend = autotileBlend(m, fx, fy, g);
+          if (blend.t > 0.12) {
+            const k = blend.t * 0.28; // was full-strength; keep a whisper only
+            r = (r + (blend.col[0] - r) * k) | 0;
+            gc = (gc + (blend.col[1] - gc) * k) | 0;
+            b = (b + (blend.col[2] - b) * k) | 0;
+          }
         }
 
         const o = rowBase + px * 4;

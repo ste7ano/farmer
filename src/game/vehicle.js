@@ -4,6 +4,7 @@
 
 import { TILE, MAP_W, MAP_H, GROUND, fieldAt } from '../world/map.js';
 import { VEHICLES } from './data.js';
+import { deliveryLot } from '../world/stamp.js';
 
 export class VehicleSystem {
   constructor(world, state, audio) {
@@ -18,12 +19,12 @@ export class VehicleSystem {
     const def = VEHICLES[model];
     if (this.state.money < def.price) { this.audio.play('error'); return false; }
     this.state.money -= def.price;
-    // deliver to a free stall in the dealership lot
-    const lot = this.world.parkingRects[1];
-    const stall = 1 + this.cars.length;
+    const dest = deliveryLot(this.world);
+    const stall = this.cars.length;
     const car = {
       model, color: colorIdx ?? 0,
-      x: (lot.x0 + 2 + stall * 2.2) * TILE, y: ((lot.y0 + lot.y1) / 2) * TILE,
+      x: dest.lot ? (dest.lot.x0 + 2 + (1 + stall) * 2.2) * TILE : dest.x + stall * 36,
+      y: dest.lot ? ((dest.lot.y0 + dest.lot.y1) / 2) * TILE : dest.y,
       ang: 0, vel: 0,
     };
     this.cars.push(car);

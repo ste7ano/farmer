@@ -14,10 +14,12 @@ export class Weather {
     this.drops = [];
     for (let i = 0; i < MAX_DROPS; i++) this.drops.push({ x: 0, y: 0, v: 0, live: false, splash: 0 });
     this.fogT = 0;
+    this.previewLock = false;
     this.rollDay(1);
   }
 
   rollDay(day) {
+    if (this.previewLock) return; // editor weather preview must not be overwritten mid-session
     const rng = new Rng(881100 + day * 37);
     const r = rng.next();
     if (r < 0.52) this.kind = 'clear';
@@ -27,6 +29,41 @@ export class Weather {
     else this.kind = 'fog';
     this.wind = rng.range(0.15, this.kind === 'storm' ? 1 : 0.6);
     this.rainLevel = this.kind === 'rain' ? 0.5 : this.kind === 'storm' ? 1 : 0;
+  }
+
+  /** Editor-only preview — locked until clearPreview(). */
+  setPreview(kind) {
+    this.previewLock = true;
+    this.kind = kind;
+    this.rainLevel = kind === 'rain' ? 0.5 : kind === 'storm' ? 1 : 0;
+    if (kind === 'clear' || kind === 'fog' || kind === 'cloudy') {
+      for (const d of this.drops) d.live = false;
+    }
+  }
+
+  clearPreview() {
+    if (!this.previewLock) return;
+    this.previewLock = false;
+    this.rollDay(this.state?.day || 1);
+  }
+
+  /** Authored weather-zone pocket (gameplay) — does not lock editor preview. */
+  setLocal(kind) {
+    if (this.previewLock) return;
+    if (!this._savedKind) {
+      this._savedKind = this.kind;
+      this._savedRain = this.rainLevel;
+    }
+    this.kind = kind;
+    this.rainLevel = kind === 'rain' ? 0.5 : kind === 'storm' ? 1 : 0;
+  }
+
+  clearLocal() {
+    if (this.previewLock || !this._savedKind) return;
+    this.kind = this._savedKind;
+    this.rainLevel = this._savedRain;
+    this._savedKind = null;
+    this._savedRain = null;
   }
 
   // rain waters every tilled tile overnight-style, applied when day starts

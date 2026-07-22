@@ -227,6 +227,12 @@ function produceIcon(kind) {
         }
         p.line(2, 6, 9, 5, [104, 122, 58]);
         break;
+      case 'fish':
+        p.disc(6, 6, 3.2, [90, 140, 180]);
+        p.disc(4, 6, 1.6, [120, 170, 200]);
+        p.put(8, 5, [70, 110, 150]); p.put(8, 7, [70, 110, 150]);
+        p.put(3, 5, [40, 40, 50]);
+        break;
       case 'rope':
         p.disc(6, 6, 3.6, [188, 156, 108]);
         p.disc(6, 6, 1.8, PAL.uiPaper);
@@ -341,7 +347,7 @@ export function generateItemIcons() {
     icons['seed_' + id] = seedPacketIcon(tints[id]);
     icons['crop_' + id] = produceIcon(id);
   }
-  for (const k of ['wood', 'stone', 'fence', 'path', 'egg', 'milk', 'plank', 'stick', 'fiber', 'rope', 'charcoal', 'lead', 'workbench', 'furnace'])
+  for (const k of ['wood', 'stone', 'fence', 'path', 'egg', 'milk', 'plank', 'stick', 'fiber', 'fish', 'rope', 'charcoal', 'lead', 'workbench', 'furnace'])
     icons[k] = produceIcon(k);
   for (const t of ['hoe', 'can', 'axe', 'pick', 'scythe'])
     for (let tier = 0; tier < 2; tier++) icons[`tool_${t}_${tier}`] = toolIcon(t, tier);

@@ -11,14 +11,16 @@ export class Camera {
     this.scale = 1;           // art-buffer draw scale (always 1)
     this.vw = 0; this.vh = 0; // view size in art px
     this.sw = 0; this.sh = 0; // display canvas size in CSS/buffer px
+    this.activeZoom = ZOOM;   // play = 3; editor may zoom from ~fit-map up to 8x
   }
 
-  // dw/dh must be exact multiples of ZOOM
-  resize(dw, dh) {
+  // dw/dh must be exact multiples of activeZoom
+  resize(dw, dh, zoom = this.activeZoom) {
+    this.activeZoom = zoom;
     this.sw = dw;
     this.sh = dh;
-    this.vw = dw / ZOOM;
-    this.vh = dh / ZOOM;
+    this.vw = dw / zoom;
+    this.vh = dh / zoom;
     this.scale = 1;
   }
 

@@ -15,13 +15,16 @@ export class AnimalSystem {
     this.audio = audio;
     this.animals = [];
     this.koi = [];
-    for (let i = 0; i < 6; i++) {
-      const b = world.pondBlobs[i % world.pondBlobs.length];
-      this.koi.push({
-        x: (b.x + rng.range(-3, 3)) * TILE, y: (b.y + rng.range(-3, 3)) * TILE,
-        ang: rng.range(0, Math.PI * 2), speed: rng.range(4, 8), blob: b,
-        turn: 0, gold: rng.chance(0.6),
-      });
+    const ponds = world.pondBlobs || [];
+    if (ponds.length) {
+      for (let i = 0; i < 6; i++) {
+        const b = ponds[i % ponds.length];
+        this.koi.push({
+          x: (b.x + rng.range(-3, 3)) * TILE, y: (b.y + rng.range(-3, 3)) * TILE,
+          ang: rng.range(0, Math.PI * 2), speed: rng.range(4, 8), blob: b,
+          turn: 0, gold: rng.chance(0.6),
+        });
+      }
     }
   }
 
@@ -38,7 +41,8 @@ export class AnimalSystem {
 
   // purchased animal: spawns inside its species pen, owned from the start
   spawn(type, homeKey) {
-    const home = this.world.homes[homeKey];
+    const home = this.world.homes?.[homeKey];
+    if (!home) return null;
     return this.makeAnimal(type, rng.range(home.x0 + 1, home.x1 - 1) * TILE,
       rng.range(home.y0 + 1, home.y1 - 1) * TILE, { homeKey, home, owned: true });
   }
@@ -46,7 +50,8 @@ export class AnimalSystem {
   // scenery herds inside farm pens (day-1 storytelling, not owned)
   populateInitial() {
     const pen = (type, homeKey, n) => {
-      const home = this.world.homes[homeKey];
+      const home = this.world.homes?.[homeKey];
+      if (!home) return;
       for (let i = 0; i < n; i++)
         this.makeAnimal(type, rng.range(home.x0 + 1, home.x1 - 1) * TILE,
           rng.range(home.y0 + 1, home.y1 - 1) * TILE, { homeKey, home, scenery: true });
@@ -104,6 +109,13 @@ export class AnimalSystem {
     for (const a of this.animals) {
       const onScreen = a.x > camRect.x - 64 && a.x < camRect.x + camRect.w + 64 &&
         a.y > camRect.y - 64 && a.y < camRect.y + camRect.h + 64;
+
+      // habitat zones: wild animals idle longer / move slower
+      if (player?._inHabitat && a.wild && !a.led) {
+        a._habitatCalm = true;
+      } else {
+        a._habitatCalm = false;
+      }
 
       // ---------- led: follow the player, settle into pens
       if (a.led && player) {
@@ -183,7 +195,8 @@ export class AnimalSystem {
         const d = Math.hypot(dx, dy);
         if (d < 3) { a.state = 'idle'; a.timer = rng.range(1, 3); }
         else {
-          const sp = a.species === 'chicken' ? 16 : a.species === 'pig' ? 13 : 10;
+          let sp = a.species === 'chicken' ? 16 : a.species === 'pig' ? 13 : 10;
+          if (a._habitatCalm) sp *= 0.55;
           const nx = a.x + dx / d * sp * dt, ny = a.y + dy / d * sp * dt;
           if (this.clearFor(a, nx, ny)) { a.x = nx; a.y = ny; }
           else { a.state = 'idle'; a.timer = rng.range(0.5, 1.5); }

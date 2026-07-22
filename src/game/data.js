@@ -16,6 +16,7 @@ export const ITEMS = {
   stick:    { name: 'Stick',    sell: 1,  stack: 99 },
   stone:    { name: 'Stone',    sell: 4,  stack: 99 },
   fiber:    { name: 'Plant Fiber', sell: 1, stack: 99 },
+  fish:     { name: 'River Fish', sell: 18, stack: 99 },
   rope:     { name: 'Rope',     sell: 6,  stack: 99 },
   charcoal: { name: 'Charcoal', sell: 14, stack: 99 },
   lead:     { name: 'Lead',     sell: 10, stack: 8, lead: true },
@@ -101,6 +102,26 @@ export const SHOP_STOCK = [
   { kind: 'animal', id: 'chicken' }, { kind: 'animal', id: 'sheep' },
   { kind: 'animal', id: 'cowB' }, { kind: 'animal', id: 'pig' },
 ];
+
+/** Per-shop catalogs keyed by building.shopId / interact zone shopId */
+export const SHOP_CATALOGS = {
+  general: SHOP_STOCK,
+  farm_supply: [
+    { kind: 'seed', id: 'turnip' }, { kind: 'seed', id: 'potato' }, { kind: 'seed', id: 'carrot' },
+    { kind: 'seed', id: 'wheat' }, { kind: 'seed', id: 'tomato' }, { kind: 'seed', id: 'pumpkin' },
+    { kind: 'item', id: 'path', price: 3 },
+    { kind: 'animal', id: 'chicken' }, { kind: 'animal', id: 'sheep' },
+    { kind: 'animal', id: 'cowB' }, { kind: 'animal', id: 'pig' },
+  ],
+  grocery: [
+    { kind: 'seed', id: 'turnip' }, { kind: 'seed', id: 'potato' }, { kind: 'seed', id: 'carrot' },
+    { kind: 'seed', id: 'tomato' }, { kind: 'item', id: 'path', price: 3 },
+  ],
+};
+
+export function shopStockFor(shopId) {
+  return SHOP_CATALOGS[shopId] || SHOP_STOCK;
+}
 
 export const DAY_LENGTH_SEC = 60 * 9;
 export const DAY_START_H = 6, DAY_END_H = 26;
